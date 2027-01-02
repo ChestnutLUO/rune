@@ -1,5 +1,7 @@
 # Live visuals for Apple Music on macOS
 
+> The setting has become "Visualize system playback", which can also follow other apps. See [Visuals that follow other apps](system-playback-visuals.md). What this document says of Rune's own Apple Music tracks still holds.
+
 Status: stages 2 to 4 are implemented, behind a setting that is off by default. The real-world pass is done on one Mac, with gaps listed under [Results](#results-of-the-real-world-pass). Measurements are from that Mac on macOS 27.3, 26 and 27 December 2026.
 
 ## Summary
