@@ -1446,13 +1446,33 @@
   "@lyricsSceneSubtitle": {
     "description": "Subtitle of the setting that shows the visualizer's scene behind the lyrics."
   },
-  "appleMusicVisuals": "Apple Music に反応",
-  "@appleMusicVisuals": {
-    "description": "Title of a setting on macOS. When on, visuals follow the Apple Music tracks that Rune plays. DNT: Apple Music."
+  "systemVisuals": "系統の再生を映像化",
+  "@systemVisuals": {
+    "description": "Title of a setting on macOS. When on, visuals follow what plays on this Mac."
   },
-  "appleMusicVisualsSubtitle": "Apple Music の曲に合わせて動く映像を表示します。Rune は音声を保存しません。",
-  "@appleMusicVisualsSubtitle": {
-    "description": "Subtitle of the setting that lets visuals follow Apple Music. DNT: Rune, Apple Music."
+  "systemVisualsSubtitle": "この Mac で再生中の音に合わせて動く映像を表示します。Rune は音声を保存しません。",
+  "@systemVisualsSubtitle": {
+    "description": "Subtitle of the setting that lets visuals follow what plays on this Mac. DNT: Mac, Rune."
+  },
+  "systemVisualsSource": "合わせる対象",
+  "@systemVisualsSource": {
+    "description": "Title of the choice of whose sound the visuals follow: every app's or only Rune's."
+  },
+  "systemVisualsAllApps": "すべての App",
+  "@systemVisualsAllApps": {
+    "description": "An option of that choice: Rune and every other app."
+  },
+  "systemVisualsAllAppsSubtitle": "Rune の音に合わせます。Rune が再生していない間は、再生中のほかの App に合わせます。その App の通話や通知の音も含まれます。",
+  "@systemVisualsAllAppsSubtitle": {
+    "description": "Shown while the option for every app is chosen. Says that calls and notification sounds of the app are heard too. DNT: Rune."
+  },
+  "systemVisualsRuneSubtitle": "Rune が再生する音楽だけに合わせます。",
+  "@systemVisualsRuneSubtitle": {
+    "description": "Shown while the option for Rune alone is chosen. DNT: Rune."
+  },
+  "systemVisualsFailed": "Rune は再生中の App の音を取得できませんでした。詳細は記録を確認してください。",
+  "@systemVisualsFailed": {
+    "description": "Shown in the setting when the sound of another app could not be captured. DNT: Rune."
   },
   "appleMusicVisualsNoSound": "音が届いていません",
   "@appleMusicVisualsNoSound": {

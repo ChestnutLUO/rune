@@ -1580,13 +1580,33 @@
   "@lyricsSceneSubtitle": {
     "description": "Subtitle of the setting that shows the visualizer's scene behind the lyrics."
   },
-  "appleMusicVisuals": "綴 Apple Music 振動",
-  "@appleMusicVisuals": {
-    "description": "Title of a setting on macOS. When on, visuals follow the Apple Music tracks that Rune plays. DNT: Apple Music."
+  "systemVisuals": "共系統播放變做畫面",
+  "@systemVisuals": {
+    "description": "Title of a setting on macOS. When on, visuals follow what plays on this Mac."
   },
-  "appleMusicVisualsSubtitle": "顯示綴 Apple Music 歌曲振動的畫面。Rune 袂儲存聲音。",
-  "@appleMusicVisualsSubtitle": {
-    "description": "Subtitle of the setting that lets visuals follow Apple Music. DNT: Rune, Apple Music."
+  "systemVisualsSubtitle": "顯示綴這台 Mac 播放的聲音振動的畫面。Rune 袂儲存聲音。",
+  "@systemVisualsSubtitle": {
+    "description": "Subtitle of the setting that lets visuals follow what plays on this Mac. DNT: Mac, Rune."
+  },
+  "systemVisualsSource": "綴啥物",
+  "@systemVisualsSource": {
+    "description": "Title of the choice of whose sound the visuals follow: every app's or only Rune's."
+  },
+  "systemVisualsAllApps": "所有的程式",
+  "@systemVisualsAllApps": {
+    "description": "An option of that choice: Rune and every other app."
+  },
+  "systemVisualsAllAppsSubtitle": "先綴 Rune。Rune 無咧播放的時，綴別个咧播放的程式，嘛包括彼个程式的通話佮通知聲。",
+  "@systemVisualsAllAppsSubtitle": {
+    "description": "Shown while the option for every app is chosen. Says that calls and notification sounds of the app are heard too. DNT: Rune."
+  },
+  "systemVisualsRuneSubtitle": "干焦綴 Rune 播放的音樂。",
+  "@systemVisualsRuneSubtitle": {
+    "description": "Shown while the option for Rune alone is chosen. DNT: Rune."
+  },
+  "systemVisualsFailed": "Rune 無法度聽咧播放的程式。詳細請看日誌。",
+  "@systemVisualsFailed": {
+    "description": "Shown in the setting when the sound of another app could not be captured. DNT: Rune."
   },
   "appleMusicVisualsNoSound": "無收著聲音",
   "@appleMusicVisualsNoSound": {

@@ -8,13 +8,15 @@ import 'package:rune/bindings/bindings.dart';
 import 'package:rune/constants/configurations.dart';
 import 'package:rune/l10n/app_localizations.dart';
 import 'package:rune/providers/responsive_providers.dart';
-import 'package:rune/screens/settings_theme/widgets/apple_music_visuals_setting.dart';
-import 'package:rune/utils/api/set_apple_music_visuals.dart';
+import 'package:rune/screens/settings_theme/widgets/system_visuals_setting.dart';
+import 'package:rune/utils/api/set_system_visuals.dart';
 import 'package:rune/utils/settings_manager.dart';
 import 'package:rune/widgets/settings/settings_action_block.dart';
 import 'package:rune/widgets/settings/settings_box_toggle.dart';
 
-Widget _app(void Function(bool) apply) {
+typedef _Apply = void Function(bool enabled, VisualsSource source);
+
+Widget _app(_Apply apply) {
   final sizes = ScreenSizeProvider.withWriter(null, (_) async {});
   return MultiProvider(
     providers: [
@@ -26,7 +28,7 @@ Widget _app(void Function(bool) apply) {
     child: FluentApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: ScaffoldPage(content: AppleMusicVisualsSetting(apply: apply)),
+      home: ScaffoldPage(content: SystemVisualsSetting(apply: apply)),
     ),
   );
 }
@@ -44,11 +46,21 @@ Future<void> _show(
   required bool enabled,
   bool available = true,
   AppleMusicVisualsState? state,
-  void Function(bool)? apply,
+  SystemPlaybackState? system,
+  String? source,
+  _Apply? apply,
 }) async {
-  await tester.runAsync(
-    () => SettingsManager().setValue(kAppleMusicVisualsKey, enabled),
-  );
+  await tester.runAsync(() async {
+    await SettingsManager().setValue(kAppleMusicVisualsKey, enabled);
+    await SettingsManager().setValue(kVisualsSourceKey, source);
+  });
+  if (system != null) {
+    SystemPlaybackVisualsChanged.latestRustSignal = RustSignalPack(
+      SystemPlaybackVisualsChanged(available: true, state: system),
+      Uint8List(0),
+    );
+    addTearDown(() => SystemPlaybackVisualsChanged.latestRustSignal = null);
+  }
   if (state != null) {
     AppleMusicVisualsChanged.latestRustSignal = RustSignalPack(
       AppleMusicVisualsChanged(available: available, state: state),
@@ -56,7 +68,7 @@ Future<void> _show(
     );
     addTearDown(() => AppleMusicVisualsChanged.latestRustSignal = null);
   }
-  await tester.pumpWidget(_app(apply ?? (_) {}));
+  await tester.pumpWidget(_app(apply ?? (_, _) {}));
   await _settle(tester);
   // Lets the screen size provider save the window size it read.
   await tester.pump(const Duration(seconds: 2));
@@ -111,7 +123,7 @@ void main() {
       tester,
       enabled: false,
       state: AppleMusicVisualsState.off,
-      apply: applied.add,
+      apply: (enabled, _) => applied.add(enabled),
     );
     tester.widget<SettingsBoxToggle>(toggle).onChanged!(true);
     await _settle(tester);
@@ -131,7 +143,7 @@ void main() {
       tester,
       enabled: true,
       state: AppleMusicVisualsState.noSound,
-      apply: applied.add,
+      apply: (enabled, _) => applied.add(enabled),
     );
     final onChanged = tester.widget<SettingsBoxToggle>(toggle).onChanged!;
     onChanged(false);
@@ -175,24 +187,93 @@ void main() {
     });
   }
 
+  final picker = find.byType(ComboBox<VisualsSource>);
+
+  testWidgets('without other apps to follow there is nothing to choose', (
+    tester,
+  ) async {
+    await _show(tester, enabled: true, state: AppleMusicVisualsState.waiting);
+    expect(picker, findsNothing);
+  });
+
+  testWidgets('it follows all apps, or Rune alone, as the user chooses', (
+    tester,
+  ) async {
+    final applied = <(bool, VisualsSource)>[];
+    await _show(
+      tester,
+      enabled: false,
+      system: SystemPlaybackState.off,
+      apply: (enabled, source) => applied.add((enabled, source)),
+    );
+    expect(picker, findsNothing);
+    tester.widget<SettingsBoxToggle>(toggle).onChanged!(true);
+    await _settle(tester);
+    expect(find.textContaining('calls and notification sounds'), findsOne);
+    tester.widget<ComboBox<VisualsSource>>(picker).onChanged!(
+      VisualsSource.rune,
+    );
+    await _settle(tester);
+    expect(find.text('Visuals only follow the music that Rune plays.'), findsOne);
+    expect(applied, [
+      (true, VisualsSource.system),
+      (true, VisualsSource.rune),
+    ]);
+    final saved = await tester.runAsync(readSystemVisuals);
+    expect(saved, (enabled: true, source: VisualsSource.rune));
+  });
+
+  testWidgets('silence of another app leads to the permission too', (
+    tester,
+  ) async {
+    await _show(tester, enabled: true, system: SystemPlaybackState.noSound);
+    // It was turned on when it was about Rune alone.
+    expect(find.byType(SettingsActionBlock), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await _show(
+      tester,
+      enabled: true,
+      system: SystemPlaybackState.noSound,
+      source: kVisualsSourceSystem,
+    );
+    expect(find.byType(SettingsActionBlock), findsOne);
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'macOS asks for the permission only when the user turns it on',
     () async {
-      final sent = <(bool, bool)>[];
-      void send(SetAppleMusicVisuals message) =>
+      final sent = <Object>[];
+      void sendRune(SetAppleMusicVisuals message) =>
           sent.add((message.enabled, message.askPermission));
-      setAppleMusicVisuals(true, send: send);
-      setAppleMusicVisuals(false, send: send);
-      for (final saved in [true, false]) {
-        await SettingsManager().setValue(kAppleMusicVisualsKey, saved);
-        await applySavedAppleMusicVisuals(send: send);
+      void sendSystem(SetSystemPlaybackVisuals message) =>
+          sent.add(message.enabled);
+      void choose(bool enabled, VisualsSource source) => setSystemVisuals(
+        enabled,
+        source,
+        sendRune: sendRune,
+        sendSystem: sendSystem,
+      );
+      choose(true, VisualsSource.system);
+      choose(true, VisualsSource.rune);
+      choose(false, VisualsSource.system);
+      expect(sent, [true, (true, true), false, (true, true), false, (false, false)]);
+
+      for (final (enabled, source, expected) in [
+        (true, kVisualsSourceSystem, [true, (true, false)]),
+        (true, kVisualsSourceRune, [false, (true, false)]),
+        (true, null, [false, (true, false)]),
+        (false, kVisualsSourceSystem, [false, (false, false)]),
+      ]) {
+        sent.clear();
+        await SettingsManager().setValue(kAppleMusicVisualsKey, enabled);
+        await SettingsManager().setValue(kVisualsSourceKey, source);
+        await applySavedSystemVisuals(
+          sendRune: sendRune,
+          sendSystem: sendSystem,
+        );
+        expect(sent, expected);
       }
-      expect(sent, [
-        (true, true),
-        (false, false),
-        (true, false),
-        (false, false),
-      ]);
     },
   );
 }

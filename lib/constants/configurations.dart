@@ -38,6 +38,11 @@ const kMixWithOthersKey = 'mix_with_others';
 /// that the visuals can follow them.
 const kAppleMusicVisualsKey = 'apple_music_visuals';
 
+/// Which sound the visuals follow then: [kVisualsSourceSystem] or [kVisualsSourceRune].
+const kVisualsSourceKey = 'visuals_source';
+const kVisualsSourceSystem = 'system';
+const kVisualsSourceRune = 'rune';
+
 /// This key is used to store the user's preference for the color mode of the
 /// application. This can include options such as "system", "dark", or "light".
 const kColorModeKey = 'color_mode';

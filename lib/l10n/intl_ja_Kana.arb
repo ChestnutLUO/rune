@@ -1446,13 +1446,33 @@
   "@lyricsSceneSubtitle": {
     "description": "Subtitle of the setting that shows the visualizer's scene behind the lyrics."
   },
-  "appleMusicVisuals": "アップルミュージックにリアクト",
-  "@appleMusicVisuals": {
-    "description": "Title of a setting on macOS. When on, visuals follow the Apple Music tracks that Rune plays. DNT: Apple Music."
+  "systemVisuals": "システムプレイバックをビジュアライズ",
+  "@systemVisuals": {
+    "description": "Title of a setting on macOS. When on, visuals follow what plays on this Mac."
   },
-  "appleMusicVisualsSubtitle": "アップルミュージックのトラックスにシンクするビジュアルズをディスプレイします。ルーンはオーディオをセーブしません。",
-  "@appleMusicVisualsSubtitle": {
-    "description": "Subtitle of the setting that lets visuals follow Apple Music. DNT: Rune, Apple Music."
+  "systemVisualsSubtitle": "このマックがプレイするサウンドにシンクするビジュアルズをディスプレイします。ルーンはオーディオをセーブしません。",
+  "@systemVisualsSubtitle": {
+    "description": "Subtitle of the setting that lets visuals follow what plays on this Mac. DNT: Mac, Rune."
+  },
+  "systemVisualsSource": "フォローするソース",
+  "@systemVisualsSource": {
+    "description": "Title of the choice of whose sound the visuals follow: every app's or only Rune's."
+  },
+  "systemVisualsAllApps": "オールアプリ",
+  "@systemVisualsAllApps": {
+    "description": "An option of that choice: Rune and every other app."
+  },
+  "systemVisualsAllAppsSubtitle": "ルーンをフォローします。ルーンがサイレントのときは、プレイしているアナザーアプリをフォローします。そのアプリのコールやノーティフィケーションのサウンドもインクルードします。",
+  "@systemVisualsAllAppsSubtitle": {
+    "description": "Shown while the option for every app is chosen. Says that calls and notification sounds of the app are heard too. DNT: Rune."
+  },
+  "systemVisualsRuneSubtitle": "ルーンがプレイするミュージックだけをフォローします。",
+  "@systemVisualsRuneSubtitle": {
+    "description": "Shown while the option for Rune alone is chosen. DNT: Rune."
+  },
+  "systemVisualsFailed": "ルーンはプレイしているアプリをリッスンできませんでした。ディテールズはログをチェックしてください。",
+  "@systemVisualsFailed": {
+    "description": "Shown in the setting when the sound of another app could not be captured. DNT: Rune."
   },
   "appleMusicVisualsNoSound": "サウンドがノットカミング",
   "@appleMusicVisualsNoSound": {

@@ -1446,13 +1446,33 @@
   "@lyricsSceneSubtitle": {
     "description": "Subtitle of the setting that shows the visualizer's scene behind the lyrics."
   },
-  "appleMusicVisuals": "Apple Music 反応",
-  "@appleMusicVisuals": {
-    "description": "Title of a setting on macOS. When on, visuals follow the Apple Music tracks that Rune plays. DNT: Apple Music."
+  "systemVisuals": "系統再生映像化",
+  "@systemVisuals": {
+    "description": "Title of a setting on macOS. When on, visuals follow what plays on this Mac."
   },
-  "appleMusicVisualsSubtitle": "Apple Music 楽曲連動映像表示。Rune 音声保存無。",
-  "@appleMusicVisualsSubtitle": {
-    "description": "Subtitle of the setting that lets visuals follow Apple Music. DNT: Rune, Apple Music."
+  "systemVisualsSubtitle": "本 Mac 再生音連動映像表示。Rune 音声保存無。",
+  "@systemVisualsSubtitle": {
+    "description": "Subtitle of the setting that lets visuals follow what plays on this Mac. DNT: Mac, Rune."
+  },
+  "systemVisualsSource": "追従対象",
+  "@systemVisualsSource": {
+    "description": "Title of the choice of whose sound the visuals follow: every app's or only Rune's."
+  },
+  "systemVisualsAllApps": "全応用",
+  "@systemVisualsAllApps": {
+    "description": "An option of that choice: Rune and every other app."
+  },
+  "systemVisualsAllAppsSubtitle": "Rune 優先追従。Rune 無音時、再生中他応用追従。該当応用通話音及通知音含。",
+  "@systemVisualsAllAppsSubtitle": {
+    "description": "Shown while the option for every app is chosen. Says that calls and notification sounds of the app are heard too. DNT: Rune."
+  },
+  "systemVisualsRuneSubtitle": "Rune 再生音楽限定追従。",
+  "@systemVisualsRuneSubtitle": {
+    "description": "Shown while the option for Rune alone is chosen. DNT: Rune."
+  },
+  "systemVisualsFailed": "Rune 再生中応用音声取得不可。詳細日誌参照。",
+  "@systemVisualsFailed": {
+    "description": "Shown in the setting when the sound of another app could not be captured. DNT: Rune."
   },
   "appleMusicVisualsNoSound": "音声未到達",
   "@appleMusicVisualsNoSound": {

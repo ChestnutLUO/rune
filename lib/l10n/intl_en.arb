@@ -1642,13 +1642,33 @@
   "@lyricsSceneSubtitle": {
     "description": "Subtitle of the setting that shows the visualizer's scene behind the lyrics."
   },
-  "appleMusicVisuals": "React to Apple Music",
-  "@appleMusicVisuals": {
-    "description": "Title of a setting on macOS. When on, visuals follow the Apple Music tracks that Rune plays. DNT: Apple Music."
+  "systemVisuals": "Visualize system playback",
+  "@systemVisuals": {
+    "description": "Title of a setting on macOS. When on, visuals follow what plays on this Mac."
   },
-  "appleMusicVisualsSubtitle": "Show visuals that move to your Apple Music tracks. Rune doesn't save the audio.",
-  "@appleMusicVisualsSubtitle": {
-    "description": "Subtitle of the setting that lets visuals follow Apple Music. DNT: Rune, Apple Music."
+  "systemVisualsSubtitle": "Show visuals that move to what this Mac plays. Rune doesn't save the audio.",
+  "@systemVisualsSubtitle": {
+    "description": "Subtitle of the setting that lets visuals follow what plays on this Mac. DNT: Mac, Rune."
+  },
+  "systemVisualsSource": "Follow",
+  "@systemVisualsSource": {
+    "description": "Title of the choice of whose sound the visuals follow: every app's or only Rune's."
+  },
+  "systemVisualsAllApps": "All apps",
+  "@systemVisualsAllApps": {
+    "description": "An option of that choice: Rune and every other app."
+  },
+  "systemVisualsAllAppsSubtitle": "Visuals follow Rune, or another app that's playing while Rune is silent. This includes that app's calls and notification sounds.",
+  "@systemVisualsAllAppsSubtitle": {
+    "description": "Shown while the option for every app is chosen. Says that calls and notification sounds of the app are heard too. DNT: Rune."
+  },
+  "systemVisualsRuneSubtitle": "Visuals only follow the music that Rune plays.",
+  "@systemVisualsRuneSubtitle": {
+    "description": "Shown while the option for Rune alone is chosen. DNT: Rune."
+  },
+  "systemVisualsFailed": "Rune couldn't listen to the app that's playing. See the log for details.",
+  "@systemVisualsFailed": {
+    "description": "Shown in the setting when the sound of another app could not be captured. DNT: Rune."
   },
   "appleMusicVisualsNoSound": "No sound is coming through",
   "@appleMusicVisualsNoSound": {

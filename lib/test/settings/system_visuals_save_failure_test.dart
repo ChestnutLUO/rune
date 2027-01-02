@@ -10,7 +10,7 @@ import 'package:rune/bindings/bindings.dart';
 import 'package:rune/constants/configurations.dart';
 import 'package:rune/l10n/app_localizations.dart';
 import 'package:rune/providers/responsive_providers.dart';
-import 'package:rune/screens/settings_theme/widgets/apple_music_visuals_setting.dart';
+import 'package:rune/screens/settings_theme/widgets/system_visuals_setting.dart';
 import 'package:rune/utils/settings_manager.dart';
 import 'package:rune/widgets/settings/settings_box_toggle.dart';
 
@@ -67,7 +67,9 @@ void main() {
                 builder: (context, setState) {
                   leavePage = () => setState(() => onPage = false);
                   return onPage
-                      ? AppleMusicVisualsSetting(apply: applied.add)
+                      ? SystemVisualsSetting(
+                          apply: (enabled, _) => applied.add(enabled),
+                        )
                       : const SizedBox();
                 },
               ),
@@ -88,7 +90,7 @@ void main() {
       expect(applied, [false, true, false]);
       leavePage();
       await tester.pump();
-      expect(find.byType(AppleMusicVisualsSetting), findsNothing);
+      expect(find.byType(SystemVisualsSetting), findsNothing);
 
       final message = find.textContaining('may change back');
       for (var i = 0; i < 500 && message.evaluate().isEmpty; i++) {

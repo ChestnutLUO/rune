@@ -15,6 +15,7 @@ import '../../../widgets/visualizer/visualizer_lyrics.dart';
 import '../../../widgets/visualizer/visualizer_problem.dart';
 import '../../../widgets/visualizer/visualizer_surface.dart';
 import '../../../providers/responsive_providers.dart';
+import '../../../providers/system_playback.dart';
 import '../../../providers/visualizer_scenes.dart';
 import '../../../providers/visualizer_tier.dart';
 
@@ -198,9 +199,14 @@ class _LyricsBackdropState extends State<LyricsBackdrop> {
   Widget _overScene(Widget page) {
     final lyrics = widget.lyrics;
     // Until the lyrics are known, those of the page stay away as well.
+    // While the scene follows another app, its clock is not that of Rune's track.
+    final followsAnotherApp = context.select<SystemPlaybackProvider?, bool>(
+      (p) => p?.nowPlaying?.playing ?? false,
+    );
     final drawsLyrics =
         _showing &&
         !_failing &&
+        !followsAnotherApp &&
         (lyrics == null
             ? _scene == kCityCraftScenePath
             : !identical(lyrics, _failedLyrics) &&

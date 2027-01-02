@@ -51,7 +51,7 @@ import 'utils/update_color_mode.dart';
 import 'utils/theme_color_manager.dart';
 import 'utils/storage_key_manager.dart';
 import 'utils/api/set_adaptive_switching_enabled.dart';
-import 'utils/api/set_apple_music_visuals.dart';
+import 'utils/api/set_system_visuals.dart';
 import 'utils/api/set_mix_with_others.dart';
 import 'utils/api/set_mix_visibility_config.dart';
 import 'utils/api/set_roaming_config.dart';
@@ -99,6 +99,7 @@ import 'providers/visualizer_lab.dart';
 import 'providers/visualizer_tier.dart';
 import 'providers/volume.dart';
 import 'providers/status.dart';
+import 'providers/system_playback.dart';
 import 'providers/license.dart';
 import 'providers/playlist.dart';
 import 'providers/scrobble.dart';
@@ -412,7 +413,7 @@ void main(List<String> arguments) async {
     );
     setAdaptiveSwitchingEnabled();
     setMixWithOthers();
-    unawaited(applySavedAppleMusicVisuals());
+    unawaited(applySavedSystemVisuals());
     unawaited(setRoamingConfig());
     unawaited(setMixVisibilityConfig());
   });
@@ -534,6 +535,9 @@ void mainLoop(
       ChangeNotifierProvider(lazy: false, create: (_) => ControllersProvider()),
       ChangeNotifierProvider.value(value: screenSizeProvider),
       ChangeNotifierProvider.value(value: playbackStatus),
+      ChangeNotifierProvider(
+        create: (_) => SystemPlaybackProvider(playbackStatus),
+      ),
       ChangeNotifierProvider.value(value: libraryRegistry),
       Provider(create: (_) => LocalFolderPickerProvider()),
       // The hub keeps the sign-ins made on this device in memory only, so

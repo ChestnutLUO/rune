@@ -10,7 +10,7 @@ import 'package:rune/bindings/bindings.dart';
 import 'package:rune/constants/configurations.dart';
 import 'package:rune/main.dart' as app;
 import 'package:rune/utils/api/request_failure.dart';
-import 'package:rune/utils/api/set_apple_music_visuals.dart';
+import 'package:rune/utils/api/set_system_visuals.dart';
 import 'package:rune/utils/router/navigation.dart';
 import 'package:rune/utils/settings_manager.dart';
 import 'package:rune/utils/storage_key_manager.dart';
@@ -214,7 +214,7 @@ class _Driver {
 
   Future<void> visuals(bool enabled) async {
     await SettingsManager().setValue(kAppleMusicVisualsKey, enabled);
-    setAppleMusicVisuals(enabled);
+    setSystemVisuals(enabled, VisualsSource.rune);
   }
 
   /// Rune asks for no spectrum while its window has no focus, so this asks again and again.

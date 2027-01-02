@@ -9,6 +9,7 @@ import '../../providers/responsive_providers.dart';
 import '../../providers/linux_custom_window_controls.dart';
 import '../../providers/visualizer_lab.dart';
 import '../../providers/status.dart';
+import '../../providers/system_playback.dart';
 import '../../providers/volume.dart';
 import '../../providers/full_screen.dart';
 import '../../providers/visualizer_scenes.dart';
@@ -53,6 +54,16 @@ class PlaybackControllerState extends State<PlaybackController> {
     );
 
     final largeLayout = isCoverArtWall && isPhone;
+
+    // The cover wall shows what another app plays then. Rune's own track
+    // beside it would look as if it were the one that plays.
+    final showsAnotherApp =
+        context.select<RouterPathProvider, bool>(
+          (p) => p.path == '/cover_wall',
+        ) &&
+        context.select<SystemPlaybackProvider?, bool>(
+          (p) => p?.nowPlaying != null,
+        );
 
     // In the lab mode the controller is at the window's top, where the title
     // row was: its empty background moves the window, if the window has no
@@ -142,7 +153,8 @@ class PlaybackControllerState extends State<PlaybackController> {
               ),
             ),
           ),
-          if (!largeLayout) const RepaintBoundary(child: NowPlaying()),
+          if (!largeLayout && !showsAnotherApp)
+            const RepaintBoundary(child: NowPlaying()),
           RepaintBoundary(
             child: StaticContentSnapshot(
               path: path,
