@@ -24,11 +24,12 @@ uniform sampler2D uSurface;
 // State floats: [0] artW, [1] artH, [2] fracX, [3] fracY, [4] pxScale,
 // [5] screenW, [6] screenH (the physical canvas this art was drawn for).
 //
-// Lyrics of City Craft and Aquarium lie above the art in the same texture, one tile a line, as premultiplied
-// colour in the pixels of their font (of the art in Aquarium): [7] tiles, [8] texture width, [9] height, [10] texels per
-// font pixel, [11] font pixels of margin, then twelve floats a tile (`attach` in City Craft's
-// lyrics.rs): [0..1] where it is in the art, [2..3] its size in texels, [4..7] font pixels per art
-// pixel (two rows of a matrix), [8] its first row in the texture.
+// Lyrics of City Craft and Aquarium lie above the art in the same texture, in tiles of
+// premultiplied colour in the pixels of their font, which are those of the art in Aquarium:
+// [7] tiles, [8] texture width, [9] height, [10] texels per font pixel, [11] font pixels of margin,
+// then twelve floats a tile (`attach` in City Craft's lyrics.rs): [0..1] where it is in the art,
+// [2..3] its size in texels, [4..7] font pixels per art pixel (two rows of a matrix), [8] its first
+// row in the texture.
 vec4 lyricTile(vec2 art, vec4 place, vec4 into, float row) {
   vec2 q = art - place.xy;
   vec2 font = vec2(dot(into.xy, q), dot(into.zw, q));
