@@ -52,6 +52,8 @@ const EVERY: f64 = 20.0;
 /// which way a line comes: before the line could be read.
 const DUNE_AHEAD: f64 = 60.0;
 const SETTLED: f64 = AHEAD + 0.5;
+/// From one word to the next in this long a line comes in two.
+const WAITS: f32 = 3.0;
 /// Less time than this is none.
 const NONE: f64 = 0.03;
 
@@ -437,6 +439,24 @@ impl Fit {
     }
 }
 
+/// Cut a line that is over at `end` at blanks where the singer waits for long: what is sung after
+/// that comes by itself.
+fn phrases(text: &[Timed], end: f64) -> Vec<(&[Timed], f64)> {
+    let mut phrases = Vec::new();
+    let mut from = 0;
+    for n in 1..text.len().saturating_sub(1) {
+        let [last, blank, next] = [&text[n - 1], &text[n], &text[n + 1]];
+        if blank.0 != ' ' || next.2 - last.2 < WAITS {
+            continue;
+        }
+        let over = next.2 - next.3.unwrap_or(0.0);
+        phrases.push((&text[from..n], f64::from(over.max(last.2))));
+        from = n + 1;
+    }
+    phrases.push((&text[from..], end));
+    phrases
+}
+
 /// As much of a line of the song as is shown at a time, and when it is over.
 type Piece = (Arc<[Row]>, f64);
 
@@ -444,8 +464,9 @@ type Piece = (Arc<[Row]>, f64);
 fn pieces(song: &SongLyrics, fit: &Fit) -> Vec<Piece> {
     let begins = |rows: &[Row]| f64::from(rows[0].letters[0].sung);
     let mut pieces: Vec<Piece> = Vec::new();
-    for (text, over) in sung_texts(song) {
-        let mut rows: Vec<Row> = (break_rows(&text, fit.longest).into_iter())
+    let texts = sung_texts(song);
+    for (text, over) in texts.iter().flat_map(|(text, over)| phrases(text, *over)) {
+        let mut rows: Vec<Row> = (break_rows(text, fit.longest).into_iter())
             .map(|(row, _)| row)
             .filter(|row| !row.letters.is_empty())
             .collect();

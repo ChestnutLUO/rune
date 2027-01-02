@@ -354,3 +354,152 @@ fn lyrics_that_make_no_sense_do_no_harm() {
         }
     }
 }
+
+/// A song that repeats some of its lines, short ones and ones of the same words.
+fn repeats() -> Arc<SongLyrics> {
+    let verse = [
+        (0.0, 0.3, "海面上有风吹过来"),
+        (4.0, 0.8, "看星"),
+        (9.0, 0.3, "我们沿着岸边走"),
+        (14.0, 0.4, "慢慢 慢慢"),
+        (19.0, 0.3, "把灯留给夜里的船"),
+        (24.0, 0.8, "看星"),
+    ];
+    let verses =
+        (0..5).flat_map(|n| verse.map(|(at, each, t)| (5.0 + 30.0 * n as f32 + at, each, t)));
+    song(
+        verses
+            .map(|(at, each, text)| worded(at, each, text))
+            .collect(),
+    )
+}
+
+/// Go through `song` from `from` on, 30 frames a second, in the sea that grows from `seed`, which is
+/// as wide as [`WIDE`]. Nothing is drawn.
+fn go_along(
+    song: &Arc<SongLyrics>,
+    (seed, from): (u32, f64),
+    mut check: impl FnMut(&AquariumLyrics, f64, f64),
+) -> (AquariumLyrics, Aquarium) {
+    let mut water = Aquarium::new(seed);
+    water.resize(481, 271);
+    let mut lyrics = AquariumLyrics::new(Arc::clone(song), WIDE);
+    let (dt, end) = (1.0 / 30.0, lyrics.lines.last().unwrap().scatters.1 + 1.0);
+    for n in 0..((end - from) / dt) as usize {
+        let t = from + dt * n as f64;
+        lyrics.look_ahead(t, dt, &mut water);
+        check(&lyrics, t, water.cam_x);
+        water.step_sim(dt, super::super::world::TodWeights::default());
+    }
+    (lyrics, water)
+}
+
+#[test]
+fn only_some_lines_that_are_repeated_come_another_way() {
+    for song in songs() {
+        let lyrics = AquariumLyrics::new(song, WIDE);
+        for egg in &lyrics.eggs {
+            let text = letters_of(&lyrics.pieces[egg.piece].0);
+            let same = lyrics.pieces.iter().filter(|p| letters_of(&p.0) == text);
+            assert!(same.count() > 1, "{text}");
+        }
+    }
+    let lyrics = AquariumLyrics::new(repeats(), WIDE);
+    assert!(lyrics.eggs.len() >= 4);
+    for pair in lyrics.eggs.windows(2) {
+        assert!(pair[1].start - pair[0].start >= EVERY);
+    }
+    for egg in &lyrics.eggs {
+        assert!(egg.stay - egg.start >= SHORTEST);
+        if egg.ways[0] == Way::Fish {
+            assert!(letters_of(&lyrics.pieces[egg.piece].0).chars().count() <= 3);
+        }
+    }
+    // There is no room for them in a small picture.
+    assert!(AquariumLyrics::new(repeats(), SIZES[1]).eggs.is_empty());
+}
+
+#[test]
+fn a_line_comes_one_way_and_the_light_goes_to_it() {
+    let song = repeats();
+    let mut ways = Vec::new();
+    for seed in [1, 7, 1337] {
+        let mut known: Vec<(Way, u64)> = Vec::new();
+        let mut before: Option<Spot> = None;
+        go_along(&song, (seed, 0.0), |lyrics, t, cam| {
+            let finds = lyrics.finds(t);
+            for line in lyrics
+                .lines
+                .iter()
+                .filter(|l| (l.start..l.end).contains(&t))
+            {
+                let found = |f: &&Arc<Find>| f.start == line.start && !f.letters.is_empty();
+                let found = finds.iter().filter(found).count();
+                assert_eq!(found + usize::from(line.is_there(t)), 1, "{seed} at {t}");
+                if let Some(x) = line.world {
+                    let left = x - cam;
+                    assert!(
+                        left > 0.0 && left < f64::from(WIDE.0),
+                        "{seed}: {left} at {t}"
+                    );
+                }
+            }
+            for find in &finds {
+                let id = (find.way, find.x.to_bits());
+                if !known.contains(&id) {
+                    // A dune is there before it comes into the picture.
+                    let left = find.x - FOOT - cam;
+                    assert!(
+                        find.way != Way::Dune || left > f64::from(WIDE.0),
+                        "{seed}: {left}"
+                    );
+                    known.push(id);
+                }
+            }
+            let now = spot(&lyrics.runs, t, cam);
+            if let (Some(a), Some(b)) = (before, now) {
+                // It is not seen when it is somewhere else at once, after a break.
+                let far = (a.x - b.x).hypot(a.y - b.y) * a.bright.min(b.bright);
+                assert!(far < 40.0, "{seed}: {a:?} to {b:?} at {t}");
+            }
+            before = now;
+        });
+        ways.extend(known.iter().map(|k| k.0));
+    }
+    assert!(
+        ways.contains(&Way::Dune) && ways.contains(&Way::Anchor),
+        "{ways:?}"
+    );
+}
+
+#[test]
+fn nothing_in_the_world_is_left_after_a_seek() {
+    let mut most = 0;
+    let (mut lyrics, mut water) = go_along(&repeats(), (7, 0.0), |lyrics, t, _| {
+        most = most.max(lyrics.finds(t).len());
+    });
+    assert!(most > 0 && !lyrics.world.is_empty());
+    lyrics.look_ahead(6.0, 1.0 / 30.0, &mut water);
+    assert!(lyrics.finds(6.0).is_empty());
+    assert!(lyrics.lines.iter().all(|l| l.world.is_none()));
+}
+
+#[test]
+fn a_line_with_a_long_pause_comes_in_two() {
+    let word = |start: f32, text: &str| LyricWord {
+        start,
+        end: start + 0.5,
+        text: text.into(),
+    };
+    let words = |second: f32| LyricLine {
+        start: 2.0,
+        end: 20.0,
+        words: vec![word(2.0, "等你 "), word(second, "等你")],
+    };
+    for (second, parts) in [(3.5, 1), (9.0, 2)] {
+        let lyrics = AquariumLyrics::new(song(vec![words(second)]), WIDE);
+        assert_eq!(lyrics.pieces.len(), parts);
+        let over = if parts == 1 { second + 0.5 } else { 2.5 };
+        assert!((lyrics.pieces[0].1 - f64::from(over)).abs() < 1e-3);
+    }
+}
