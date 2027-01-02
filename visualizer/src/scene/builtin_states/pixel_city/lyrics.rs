@@ -242,7 +242,7 @@ fn break_cost(text: &[Timed], at: usize) -> i32 {
         };
     }
     if "ぁぃぅぇぉっゃゅょァィゥェォッャュョー々、。，」』）,.)!?！？…".contains(b)
-        || "「『（(".contains(a)
+        || "「『（(っッ".contains(a)
     {
         return 200;
     }

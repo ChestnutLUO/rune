@@ -485,6 +485,26 @@ fn nothing_in_the_world_is_left_after_a_seek() {
 }
 
 #[test]
+fn a_long_line_parts_between_its_phrases() {
+    let rows = |text: &str| -> Vec<String> {
+        let lyrics = AquariumLyrics::new(song(vec![line(1.0, 9.0, text)]), WIDE);
+        let pieces = lyrics.pieces.iter();
+        pieces.map(|p| letters_of(&p.0)).collect()
+    };
+    assert_eq!(rows("灯火 慢慢"), ["灯火慢慢"]);
+    assert_eq!(
+        rows("灯火 把灯留给夜里的船 我们沿着岸边走"),
+        ["灯火把灯留给夜里的船", "我们沿着岸边走"]
+    );
+    assert_eq!(
+        rows("波が静かに光ってのぼる朝を待っている").concat().len(),
+        54
+    );
+    let broken = rows("波が静かに光ってのぼる朝を待っている");
+    assert!(broken.iter().all(|r| !r.ends_with('っ')), "{broken:?}");
+}
+
+#[test]
 fn a_line_with_a_long_pause_comes_in_two() {
     let word = |start: f32, text: &str| LyricWord {
         start,

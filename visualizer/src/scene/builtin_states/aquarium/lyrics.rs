@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::super::pixel_city::lyrics::{
     EM, Letter, Row, Tile, Timed, break_rows, is_whole, pace_of, shown_words, sung_lines, timed,
-    trim,
+    trim, width,
 };
 use super::finds::{FOOT, Find, FindLetter, Way};
 use super::world::Aquarium;
@@ -457,6 +457,29 @@ fn phrases(text: &[Timed], end: f64) -> Vec<(&[Timed], f64)> {
     phrases
 }
 
+/// Cut a line that is longer than a row at the blanks that its writer set between phrases, as in
+/// `光の中 影が`. Scripts that set a blank after each word tell nothing by it.
+fn parts(text: &[Timed], longest: i32) -> Vec<&[Timed]> {
+    let wide = |t: &Timed| matches!(t.0, '々' | '\u{3041}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}');
+    let mut parts = Vec::new();
+    let (mut from, mut last) = (0, None);
+    for n in 1..text.len() {
+        let end = n + 1 == text.len();
+        let blank = !end && text[n].0 == ' ' && (wide(&text[n - 1]) || wide(&text[n + 1]));
+        if !blank && !end {
+            continue;
+        }
+        let to = if end { text.len() } else { n };
+        if let Some(at) = last.filter(|_| width(trim(&text[from..to])) > longest) {
+            parts.push(&text[from..at]);
+            from = at;
+        }
+        last = Some(n);
+    }
+    parts.push(&text[from..]);
+    parts
+}
+
 /// As much of a line of the song as is shown at a time, and when it is over.
 type Piece = (Arc<[Row]>, f64);
 
@@ -466,7 +489,9 @@ fn pieces(song: &SongLyrics, fit: &Fit) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let texts = sung_texts(song);
     for (text, over) in texts.iter().flat_map(|(text, over)| phrases(text, *over)) {
-        let mut rows: Vec<Row> = (break_rows(text, fit.longest).into_iter())
+        let parts = parts(text, fit.longest).into_iter();
+        let mut rows: Vec<Row> = parts
+            .flat_map(|part| break_rows(part, fit.longest))
             .map(|(row, _)| row)
             .filter(|row| !row.letters.is_empty())
             .collect();

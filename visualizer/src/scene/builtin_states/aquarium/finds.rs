@@ -435,8 +435,15 @@ impl Aquarium {
         let laid = find.laid(t);
         // From the ring of the anchor down to the ground and along it, then up to the surface.
         let (dark, bright) = (pk(58, 54, 66), pk(206, 206, 214));
+        // It is let go once the last letter is down, and comes down itself.
+        let last = find.letters.last().map_or(find.over, |l| l.sung);
+        let falls = ((t - last - 0.8) / 1.6).clamp(0.0, 1.0);
+        let long = laid + 420.0 * (1.0 - falls * falls);
         for n in 0..360i32 {
             let along = f64::from(n) * 2.0;
+            if along > long {
+                break;
+            }
             let (right, up, _) = Find::hangs(along, laid);
             let px = sx + right;
             if px > self.w as f64 + 4.0 {

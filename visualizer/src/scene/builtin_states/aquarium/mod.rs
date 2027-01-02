@@ -680,14 +680,16 @@ mod tests {
             },
         );
         let music = MusicValues::default();
-        let warm = (var("CLIP_WARM", 0.0) / step) as u32;
+        let warm = (var("CLIP_WARM", 0.0) / step).round() as u32;
         let mut post = vec![0.0f32; 18];
         let mut st = AquariumState::default();
         let (w, h) = (1920usize, 1080usize);
         for n in 0..warm + var("CLIP_FRAMES", 300.0) as u32 {
-            let at = from + step * (n as f32 - warm as f32);
+            // A frame is the same however much of the clip before it is drawn.
+            let at = f64::from(from) + (f64::from(n) - f64::from(warm)) * f64::from(step);
+            let at = at as f32;
             let beat = (1.0 - (at * 1.6).fract()).powi(4);
-            let level = levels.get((at.max(0.0) * 60.0) as usize);
+            let level = levels.get((at.max(0.0) * 60.0).round() as usize);
             let [energy, low, mid, high] =
                 level.map_or([0.55, 0.7 * beat, 0.25, 0.2], |l| [l[0], l[1], l[2], l[3]]);
             let inputs = [energy, low, mid, high, 0.0, 12.0];
