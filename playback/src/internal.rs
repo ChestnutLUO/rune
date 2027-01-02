@@ -27,7 +27,7 @@ use crate::hosted::{
     FROZEN_GAP, HostAction, HostBridge, HostCommand, HostEvent, HostedTrack, RUN_LIMIT,
 };
 #[cfg(any(test, target_os = "macos"))]
-use crate::hosted_capture::{self, CapturePlatform, HostedCapture, HostedSound};
+use crate::hosted_capture::{self, CapturePlatform, HostedCapture, HostedSound, SystemCapture};
 use crate::listen::ListenProgress;
 use crate::output_stream::{Outputs, RuneOutputStream, RuneOutputStreamHandle, ends_the_output};
 use crate::pcm_tap::PcmTap;
@@ -36,7 +36,7 @@ use crate::player::{
     HandoffLoadResult, InterruptedItem, LibraryTrackKey, PausedPlayback, PlaybackOrigin,
     PlaybackSource, PlaybackSourceResolver, PlayerCommandError, PlayerStatus, PlayingItem,
     PlaylistEdit, PlaylistPlacement, QueueEntry, RemoteAudioError, RemoteAudioSource, ServiceItem,
-    ServiceTarget, TakeBackBlockResult, TrackEndedEvent, UnavailableReason,
+    ServiceTarget, Spectrum, TakeBackBlockResult, TrackEndedEvent, UnavailableReason,
 };
 use crate::realtime_fft::RealTimeFFT;
 use crate::strategies::{
@@ -47,6 +47,8 @@ use crate::stream_audio::{StreamAudio, StreamAudios};
 use crate::stream_utils::{
     AudioStorage, create_stream_from_url_in, create_stream_with_authorizer_in,
 };
+#[cfg(any(test, target_os = "macos"))]
+use crate::system_sound::{SystemSound, SystemSoundState};
 use bytes::Bytes;
 use std::fmt;
 use std::io;
@@ -633,6 +635,9 @@ pub enum PlayerCommand {
         host: Option<String>,
         ask_permission: bool,
     },
+    // What another app plays, which is captured while this player plays nothing, or none.
+    #[cfg(any(test, target_os = "macos"))]
+    SetSystemSound(Option<SystemSound>),
     SetAdaptiveSwitchingEnabled(bool),
     SetMixWithOthers(bool),
     SetLowPowerProgress(bool),
@@ -766,8 +771,11 @@ pub enum PlayerEvent {
     // What the capture of hosted tracks does, each time that changes.
     #[cfg(any(test, target_os = "macos"))]
     HostedCaptureChanged(HostedCaptureState),
+    // What the capture of another app's sound does, each time that changes.
+    #[cfg(any(test, target_os = "macos"))]
+    SystemSoundChanged(SystemSoundState),
     PlaylistUpdated(Vec<PlaylistItem>, u64),
-    RealtimeFFT(Vec<f32>),
+    RealtimeFFT(Spectrum),
     Log(InternalLog),
 }
 
@@ -1215,6 +1223,10 @@ pub(crate) struct PlayerInternal {
     hosted: Option<HostedPlayback>,
     #[cfg(any(test, target_os = "macos"))]
     hosted_capture: HostedCapture,
+    #[cfg(any(test, target_os = "macos"))]
+    system_capture: SystemCapture,
+    // Whether the spectrum is of another app's sound.
+    spectrum_of_system: bool,
     // The revision of the last batch sent to a host.
     host_revision: u64,
     // Hosts that said they cannot play, and why, until they say they can.
@@ -1262,6 +1274,13 @@ impl PlayerInternal {
         #[cfg(any(test, target_os = "macos"))]
         let hosted_capture =
             Self::capture_with(hosted_capture::platform(), &pcm_tap, &event_sender);
+        #[cfg(any(test, target_os = "macos"))]
+        let system_capture = Self::system_capture_with(
+            hosted_capture::platform(),
+            &hosted_capture,
+            &pcm_tap,
+            &event_sender,
+        );
         Self {
             commands,
             commands_sender,
@@ -1319,6 +1338,9 @@ impl PlayerInternal {
             hosted: None,
             #[cfg(any(test, target_os = "macos"))]
             hosted_capture,
+            #[cfg(any(test, target_os = "macos"))]
+            system_capture,
+            spectrum_of_system: false,
             host_revision: 0,
             hosts_unable: HashMap::new(),
             hosts_unshown: HashSet::new(),
@@ -1373,6 +1395,68 @@ impl PlayerInternal {
                 let _ = event_sender.send(PlayerEvent::HostedCaptureChanged(state));
             }),
         )
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    fn system_capture_with(
+        platform: Option<Box<dyn CapturePlatform>>,
+        hosted_capture: &HostedCapture,
+        pcm_tap: &Arc<PcmTap>,
+        event_sender: &mpsc::UnboundedSender<PlayerEvent>,
+    ) -> SystemCapture {
+        let event_sender = event_sender.clone();
+        SystemCapture::new(
+            platform,
+            Arc::clone(pcm_tap),
+            hosted_capture.asking(),
+            Arc::new(move |state| {
+                let _ = event_sender.send(PlayerEvent::SystemSoundChanged(state));
+            }),
+        )
+    }
+
+    // Whether this player plays, or will as soon as the track it loads is there. It is what the
+    // visuals follow then, whatever else plays.
+    #[cfg(any(test, target_os = "macos"))]
+    fn plays_or_is_about_to(&self) -> bool {
+        match self.state {
+            InternalPlaybackState::Playing => true,
+            InternalPlaybackState::Loading => self.play_when_loaded,
+            InternalPlaybackState::Paused | InternalPlaybackState::Stopped => false,
+        }
+    }
+
+    // Lets the captures follow the player. One closes its gate before the other opens its own, as
+    // the visualizer's ring takes one source at a time.
+    #[cfg(any(test, target_os = "macos"))]
+    fn sync_captures(&mut self) {
+        let plays = self.plays_or_is_about_to();
+        if plays {
+            self.take_sound_back();
+        }
+        self.sync_hosted_capture();
+        let wanted = self.pcm_tap.is_enabled() || self.realtime_fft.is_enabled();
+        let of_system = self.system_capture.update(plays, wanted);
+        if of_system != self.spectrum_of_system {
+            self.spectrum_of_system = of_system;
+            // What was computed before is not taken for the sound of the other kind.
+            self.realtime_fft.reset();
+            self.realtime_fft.set_playback_active(of_system || plays);
+        } else if of_system {
+            // Stopping this player's own track puts the analyzer to rest.
+            self.realtime_fft.set_playback_active(true);
+        }
+    }
+
+    // Before a source of this player's own plays: ends the capture of another app, and gives what
+    // it wrote to back to that source.
+    #[cfg(any(test, target_os = "macos"))]
+    fn take_sound_back(&mut self) {
+        if self.system_capture.close() {
+            self.pcm_tap.reclaim();
+            self.realtime_fft.reclaim();
+            self.spectrum_of_system = false;
+        }
     }
 
     // Tells the capture what the current hosted track does. A track counts once its host reported
@@ -1434,7 +1518,7 @@ impl PlayerInternal {
             }
             was_polling = polling;
             #[cfg(any(test, target_os = "macos"))]
-            self.sync_hosted_capture();
+            self.sync_captures();
             tokio::select! {
                 Some(cmd) = async {
                     if let Some(cmd) = buffered_command.take() {
@@ -2238,6 +2322,10 @@ impl PlayerInternal {
                                 self.hosted_capture.ask_permission();
                             }
                         }
+                        #[cfg(any(test, target_os = "macos"))]
+                        PlayerCommand::SetSystemSound(sound) => {
+                            self.system_capture.follow(sound, || self.realtime_fft.feed());
+                        }
                         PlayerCommand::SetAdaptiveSwitchingEnabled(enabled) => self.set_adaptive_switching(enabled)?,
                         PlayerCommand::SetMixWithOthers(enabled) => self.set_mix_with_others(enabled)?,
                         PlayerCommand::SetLowPowerProgress(enabled) => {
@@ -2285,7 +2373,10 @@ impl PlayerInternal {
                 },
                 Ok(fft_frame) = fft_receiver.recv() => {
                     if self.realtime_fft.is_current_epoch(fft_frame.epoch)
-                        && let Err(e) = self.event_sender.send(PlayerEvent::RealtimeFFT(fft_frame.values))
+                        && let Err(e) = self.event_sender.send(PlayerEvent::RealtimeFFT(Spectrum {
+                            values: fft_frame.values,
+                            of_system: self.spectrum_of_system,
+                        }))
                     {
                         error!("Failed to send FFT data: {e:?}");
                     }
@@ -2900,7 +2991,10 @@ impl PlayerInternal {
         let buffer_health = buffered.health();
         // The visualizer's ring takes one source at a time.
         #[cfg(any(test, target_os = "macos"))]
-        self.hosted_capture.close();
+        {
+            self.hosted_capture.close();
+            self.take_sound_back();
+        }
         sink.append(self.pcm_tap.wrap(self.realtime_fft.wrap_source(buffered)));
         if let Some(start) = start
             && let Err(e) = sink.try_seek(start)
@@ -3105,6 +3199,11 @@ impl PlayerInternal {
         {
             error!("Failed to seek to {position:?}: {e:#?}");
         }
+        #[cfg(any(test, target_os = "macos"))]
+        self.take_sound_back();
+        let Some(sink) = &self.sink else {
+            return Ok(());
+        };
         sink.play();
         self.realtime_fft.set_playback_active(true);
         info!("Playback started");
@@ -10452,7 +10551,11 @@ mod playback_state_tests {
                     let spectrum = tokio_time::timeout(TEST_DEADLINE, async {
                         loop {
                             match events.recv().await {
-                                Some(PlayerEvent::RealtimeFFT(bins)) => {
+                                Some(PlayerEvent::RealtimeFFT(Spectrum {
+                                    values: bins,
+                                    of_system,
+                                })) => {
+                                    assert!(!of_system);
                                     let val = bins.iter().copied().fold(0.0_f32, f32::max);
                                     if val > 0.99 {
                                         return Ok(bins);

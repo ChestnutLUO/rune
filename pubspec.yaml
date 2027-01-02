@@ -145,6 +145,7 @@ flutter:
   assets:
     - assets/licenses/fusion-pixel-font-OFL.txt
     - assets/licenses/ipadic-NOTICE.txt
+    - assets/licenses/mediaremote-adapter-LICENSE.txt
     - assets/licenses/webxr-input-profiles-LICENSE.txt
     - assets/arrow-circle-left-solid.svg
     - assets/mono_color_logo.svg

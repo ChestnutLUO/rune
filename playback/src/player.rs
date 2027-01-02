@@ -22,6 +22,7 @@ use crate::internal::{InternalLog, PlaybackMode, PlayerCommand, PlayerEvent, Pla
 use crate::pcm_tap::PcmTap;
 use crate::strategies::AddMode;
 use crate::stream_audio::StreamAudios;
+use crate::system_sound::{SystemSound, SystemSoundState};
 use anyhow::Error;
 use std::error as std_error;
 use std::future;
@@ -219,6 +220,17 @@ pub enum PlaybackEvent {
     /// The capture of hosted tracks entered another state. In order with the statuses, so that
     /// what became of one track is not taken for the next one's.
     HostedCapture(HostedCaptureState),
+    /// The capture of another app's sound entered another state. In order with the statuses, so
+    /// that it is known which of the two the visuals follow.
+    SystemSound(SystemSoundState),
+}
+
+/// A frame of the realtime spectrum.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spectrum {
+    pub values: Vec<f32>,
+    /// Whether it is of another app's sound, which concerns nobody but the user of this device.
+    pub of_system: bool,
 }
 
 /// Returns whether `incoming` is a progress-only `Status` update that can safely replace
@@ -762,6 +774,11 @@ pub trait Playable: Send {
     /// user now for the permission that the capture needs, if they have not answered before, and
     /// otherwise when it first captures. Does not wait for the answer.
     fn set_hosted_capture(&mut self, _host: Option<String>, _ask_permission: bool) {}
+    /// Captures what another app plays for the visualizer and the realtime spectrum, whenever this
+    /// player neither plays nor is about to, or captures nothing. Does nothing on a system that
+    /// cannot capture ([`Self::can_capture_hosted`]). Each state that it enters is a
+    /// [`PlaybackEvent::SystemSound`].
+    fn set_system_sound(&mut self, _sound: Option<SystemSound>) {}
     /// Whether this player, on this system, can capture hosted tracks. If so, each state that the
     /// capture enters is a [`PlaybackEvent::HostedCapture`].
     fn can_capture_hosted(&self) -> bool {
@@ -818,7 +835,7 @@ pub trait Playable: Send {
         receiver
     }
     fn subscribe_playlist(&self) -> SimpleReceiver<PlaylistStatus>;
-    fn subscribe_realtime_fft(&self) -> SimpleReceiver<Vec<f32>>;
+    fn subscribe_realtime_fft(&self) -> SimpleReceiver<Spectrum>;
     fn subscribe_crash(&self) -> SimpleReceiver<String>;
     fn subscribe_log(&self) -> SimpleReceiver<InternalLog>;
 }
@@ -867,7 +884,7 @@ pub struct Player {
     /// The statuses and completions of playback in the order the player produced them.
     playback_events_sender: SimpleSender<PlaybackEvent>,
     log_sender: SimpleSender<InternalLog>,
-    realtime_fft_sender: SimpleSender<Vec<f32>>,
+    realtime_fft_sender: SimpleSender<Spectrum>,
     pcm_tap: Arc<PcmTap>,
     stream_audios: Arc<StreamAudios>,
     crash_receiver: SimpleReceiver<String>,
@@ -1033,6 +1050,11 @@ impl Player {
                     #[cfg(any(test, target_os = "macos"))]
                     PlayerEvent::HostedCaptureChanged(state) => {
                         playback_events_sender_clone.send(PlaybackEvent::HostedCapture(state));
+                        continue;
+                    }
+                    #[cfg(any(test, target_os = "macos"))]
+                    PlayerEvent::SystemSoundChanged(state) => {
+                        playback_events_sender_clone.send(PlaybackEvent::SystemSound(state));
                         continue;
                     }
                     PlayerEvent::Error {
@@ -1277,7 +1299,8 @@ impl Player {
                             | PlayerEvent::Log(_)
                             | PlayerEvent::Error { .. } => unreachable!(),
                             #[cfg(any(test, target_os = "macos"))]
-                            PlayerEvent::HostedCaptureChanged(_) => unreachable!(),
+                            PlayerEvent::HostedCaptureChanged(_)
+                            | PlayerEvent::SystemSoundChanged(_) => unreachable!(),
                         }
                         let send_status = status_sender_clone.has_receivers();
                         let send_event = playback_events_sender_clone.has_receivers();
@@ -1650,6 +1673,11 @@ impl Playable for Player {
     }
 
     #[cfg(any(test, target_os = "macos"))]
+    fn set_system_sound(&mut self, sound: Option<SystemSound>) {
+        self.command(PlayerCommand::SetSystemSound(sound));
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
     fn can_capture_hosted(&self) -> bool {
         hosted_capture::platform().is_some()
     }
@@ -1734,7 +1762,7 @@ impl Playable for Player {
         self.playlist_sender.subscribe()
     }
 
-    fn subscribe_realtime_fft(&self) -> SimpleReceiver<Vec<f32>> {
+    fn subscribe_realtime_fft(&self) -> SimpleReceiver<Spectrum> {
         self.realtime_fft_sender.subscribe()
     }
 
@@ -1882,7 +1910,7 @@ impl Playable for MockPlayer {
     fn subscribe_playlist(&self) -> SimpleReceiver<PlaylistStatus> {
         SimpleChannel::channel(1).1
     }
-    fn subscribe_realtime_fft(&self) -> SimpleReceiver<Vec<f32>> {
+    fn subscribe_realtime_fft(&self) -> SimpleReceiver<Spectrum> {
         SimpleChannel::channel(1).1
     }
     fn subscribe_crash(&self) -> SimpleReceiver<String> {
@@ -2118,7 +2146,7 @@ mod unavailable_reason_tests {
             fn subscribe_playlist(&self) -> SimpleReceiver<PlaylistStatus> {
                 SimpleChannel::channel(1).1
             }
-            fn subscribe_realtime_fft(&self) -> SimpleReceiver<Vec<f32>> {
+            fn subscribe_realtime_fft(&self) -> SimpleReceiver<super::Spectrum> {
                 SimpleChannel::channel(1).1
             }
             fn subscribe_crash(&self) -> SimpleReceiver<String> {

@@ -31,6 +31,7 @@ mod service;
 pub mod session;
 mod subsonic_binding;
 mod subsonic_translate;
+mod system_playback;
 #[cfg(test)]
 mod test_node;
 #[cfg(test)]
@@ -196,6 +197,9 @@ async fn main() {
         node::node_slot(),
     ));
     tokio::spawn(session::hosted::receive_apple_music_visuals(
+        node::node_slot(),
+    ));
+    tokio::spawn(system_playback::receive_system_playback_visuals(
         node::node_slot(),
     ));
     tokio::spawn(receive_node_requests(

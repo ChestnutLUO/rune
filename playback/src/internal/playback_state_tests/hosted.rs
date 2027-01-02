@@ -4,6 +4,7 @@ use crate::hosted_capture::fake::{FakePlatform, process};
 use crate::player::{
     AudioRequest, LibraryPlaybackSource, Playable, PlaybackState, Player, RemoteAudioSource,
 };
+use crate::system_sound::{SoundApp, SystemSound, SystemSoundState};
 use futures::future::BoxFuture;
 use simple_channel::SimpleReceiver;
 use std::path::Path;
@@ -887,6 +888,61 @@ fn capturing_engine() -> (PlayerInternal, Fixture, FakePlatform) {
     );
     internal.pcm_tap.set_enabled(true);
     (internal, fixture, platform)
+}
+
+#[tokio::test]
+async fn another_app_is_followed_only_while_this_player_neither_plays_nor_is_about_to() -> Result<()>
+{
+    let (mut internal, fixture) = hosted_engine(2, &[]);
+    let platform = FakePlatform::default();
+    internal.system_capture = PlayerInternal::system_capture_with(
+        Some(Box::new(platform.clone())),
+        &internal.hosted_capture,
+        &internal.pcm_tap,
+        &internal.event_sender,
+    );
+    internal.pcm_tap.set_enabled(true);
+    let mut consumer = internal.pcm_tap.take_consumer().unwrap();
+    with_engine(internal, fixture, async move |f| {
+        let state = |event: &PlayerEvent, wanted: SystemSoundState| {
+            matches!(event, PlayerEvent::SystemSoundChanged(state) if *state == wanted)
+        };
+        platform.play(&[process(1)]);
+        f.send(PlayerCommand::SetSystemSound(Some(SystemSound {
+            app: SoundApp {
+                pid: 1_001,
+                bundle_id: None,
+            },
+            track: 1,
+        })))?;
+        until(&mut f.events, |event| {
+            state(event, SystemSoundState::Waiting)
+        })
+        .await?;
+        platform.wait_until(|system| system.sink.is_some());
+        platform.write(&[0.5; 2]);
+        assert_eq!((consumer.pop(), consumer.pop()), (Ok(0.5), Ok(0.5)));
+
+        start_first(f, &[f.hosted("1440")], None).await?;
+        f.report(status(1, true, 0))?;
+        f.settle().await?;
+        platform.write(&[0.5; 2]);
+        assert_eq!(consumer.slots(), 0, "this player's own track comes first");
+        platform.wait_until(|system| system.ended.len() == 1);
+
+        f.send(PlayerCommand::Pause)?;
+        f.settle().await?;
+        platform.wait_until(|system| system.started.len() == 2);
+        f.send(PlayerCommand::Play)?;
+        until(&mut f.events, |event| {
+            state(event, SystemSoundState::Yields)
+        })
+        .await?;
+        platform.write(&[0.5; 2]);
+        assert_eq!(consumer.slots(), 0);
+        Ok(())
+    })
+    .await
 }
 
 fn capture_host(ask_permission: bool) -> PlayerCommand {

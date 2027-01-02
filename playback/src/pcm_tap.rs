@@ -131,6 +131,16 @@ pub struct PcmTap {
     generation: Arc<AtomicU64>,
     producer: Mutex<Option<Producer<f32>>>,
     consumer: Mutex<Option<Consumer<f32>>>,
+    /// The source that was wrapped last, for [`Self::reclaim`].
+    wrapped: Mutex<Option<Arc<WrappedFormat>>>,
+}
+
+/// What a wrapped source and its tap both know of it.
+struct WrappedFormat {
+    /// The generation of the ring the source writes to. It writes nothing to any other.
+    generation: AtomicU64,
+    channels: AtomicU32,
+    sample_rate: AtomicU32,
 }
 
 impl PcmTap {
@@ -149,6 +159,7 @@ impl PcmTap {
             generation: Arc::new(AtomicU64::new(1)),
             producer: Mutex::new(None),
             consumer: Mutex::new(None),
+            wrapped: Mutex::new(None),
         })
     }
 
@@ -303,6 +314,12 @@ impl PcmTap {
         let cached_channels = source.channels().get().max(1);
         let cached_sample_rate = source.sample_rate().get();
         let remaining_in_span = source.current_span_len();
+        let format = Arc::new(WrappedFormat {
+            generation: AtomicU64::new(source_generation),
+            channels: AtomicU32::new(u32::from(cached_channels)),
+            sample_rate: AtomicU32::new(cached_sample_rate),
+        });
+        *self.wrapped.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&format));
         PcmTapSource {
             inner: source,
             tap: Arc::clone(self),
@@ -313,7 +330,7 @@ impl PcmTap {
             sample_rate: cached_sample_rate,
             remaining_in_span,
             active: false,
-            source_generation,
+            format,
             source_id: self.next_source.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -333,6 +350,27 @@ impl PcmTap {
             source_id: self.next_source.fetch_add(1, Ordering::Relaxed),
             tap: Arc::clone(self),
             channels: usize::from(channels.get()),
+        }
+    }
+
+    /// Gives the ring back to the source that was wrapped last, after one that [`Self::begin`]
+    /// started while the wrapped one was paused. Stop that one first. Without this, the wrapped
+    /// source stays shut out when the other one had another format.
+    pub fn reclaim(&self) {
+        let wrapped = self
+            .wrapped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(format) = wrapped else {
+            return;
+        };
+        let channels = u16::try_from(format.channels.load(Ordering::Acquire)).ok();
+        if let Some(channels) = channels.and_then(ChannelCount::new)
+            && let Some(sample_rate) = SampleRate::new(format.sample_rate.load(Ordering::Acquire))
+        {
+            let generation = self.begin_format(channels, sample_rate);
+            format.generation.store(generation, Ordering::Release);
         }
     }
 
@@ -420,14 +458,27 @@ pub struct PcmTapSource<S: Source> {
     remaining_in_span: Option<usize>,
     /// Staging has started at a frame boundary since the tap was enabled.
     active: bool,
-    /// The generation when this source was created - if this doesn't match current generation,
-    /// this source should not write to the ring
-    source_generation: u64,
+    /// The format of this source and its generation: if that doesn't match the current one, this
+    /// source should not write to the ring.
+    format: Arc<WrappedFormat>,
     /// Which source this is, for [`PcmMarks`] (never 0).
     source_id: u64,
 }
 
 impl<S: Source> PcmTapSource<S> {
+    fn generation(&self) -> u64 {
+        self.format.generation.load(Ordering::Acquire)
+    }
+
+    fn note_format(&self, channels: u16, sample_rate: u32) {
+        self.format
+            .channels
+            .store(u32::from(channels), Ordering::Release);
+        self.format
+            .sample_rate
+            .store(sample_rate, Ordering::Release);
+    }
+
     #[inline]
     fn refresh_span(&mut self) {
         if let Some(remaining) = &mut self.remaining_in_span {
@@ -444,7 +495,8 @@ impl<S: Source> PcmTapSource<S> {
                     self.channels = new_channels;
                     self.sample_rate = new_sample_rate;
                     self.position = 0;
-                    if self.source_generation == self.tap.generation.load(Ordering::Acquire) {
+                    self.note_format(new_channels, new_sample_rate);
+                    if self.generation() == self.tap.generation.load(Ordering::Acquire) {
                         self.tap
                             .channels
                             .store(u32::from(new_channels), Ordering::Release);
@@ -476,12 +528,10 @@ impl<S: Source> PcmTapSource<S> {
             return;
         }
         // Only flush if we're still on the current generation
-        if self.source_generation == self.tap.generation.load(Ordering::Acquire) {
-            self.tap.push(
-                &self.staged[..self.len],
-                self.source_generation,
-                self.source_id,
-            );
+        let generation = self.generation();
+        if generation == self.tap.generation.load(Ordering::Acquire) {
+            self.tap
+                .push(&self.staged[..self.len], generation, self.source_id);
         }
         self.len = 0;
     }
@@ -553,8 +603,9 @@ impl<S: Source> Source for PcmTapSource<S> {
             self.active = false;
             let new_channels = self.inner.channels().get().max(1);
             let new_sample_rate = self.inner.sample_rate().get();
+            self.note_format(new_channels, new_sample_rate);
             if (new_channels != self.channels || new_sample_rate != self.sample_rate)
-                && self.source_generation == self.tap.generation.load(Ordering::Acquire)
+                && self.generation() == self.tap.generation.load(Ordering::Acquire)
             {
                 self.tap
                     .channels
@@ -625,6 +676,31 @@ mod tests {
             writer.write(samples);
         }
         assert_eq!(take_all(&mut consumer), input);
+    }
+
+    #[test]
+    fn a_paused_source_takes_the_ring_back_from_one_of_another_format() {
+        let tap = PcmTap::new();
+        tap.set_enabled(true);
+        let mut paused = tap.wrap(buffer(2, 44_100, &[8_192; 4 * BATCH]));
+        let _ring = tap.take_consumer().unwrap();
+        paused.by_ref().take(BATCH).for_each(drop);
+
+        begin(&tap, 2, 48_000).write(&[0.5; 4]);
+        let mut consumer = tap.take_consumer().unwrap();
+        assert_eq!(take_all(&mut consumer), [0.5; 4]);
+        paused.by_ref().take(BATCH).for_each(drop);
+        assert_eq!(
+            consumer.slots(),
+            0,
+            "it is shut out while the other one plays"
+        );
+
+        tap.reclaim();
+        assert_eq!(tap.sample_rate().load(Ordering::Relaxed), 44_100);
+        let mut consumer = tap.take_consumer().unwrap();
+        paused.by_ref().take(BATCH).for_each(drop);
+        assert_eq!(take_all(&mut consumer), vec![0.25; BATCH]);
     }
 
     #[test]

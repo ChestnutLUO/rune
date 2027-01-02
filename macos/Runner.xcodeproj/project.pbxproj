@@ -256,6 +256,7 @@
 				33CC10EB2044A3C60003C045 /* Resources */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
 				49F4F5C94F95A1D2DE120731 /* [CP] Embed Pods Frameworks */,
+				5E1D7A3C0B9F42E6A8C4D210 /* Build Now Playing Reader */,
 			);
 			buildRules = (
 			);
@@ -394,6 +395,25 @@
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
+		};
+		5E1D7A3C0B9F42E6A8C4D210 /* Build Now Playing Reader */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Now Playing Reader";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/NowPlayingReader/build.sh\"\n";
 		};
 		C590C0FBF4CD4C43C5E5B3B0 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;

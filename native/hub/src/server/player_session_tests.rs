@@ -9819,7 +9819,7 @@ mod faulty_player {
         fn subscribe_playlist(&self) -> SimpleReceiver<PlaylistStatus> {
             self.0.subscribe_playlist()
         }
-        fn subscribe_realtime_fft(&self) -> SimpleReceiver<Vec<f32>> {
+        fn subscribe_realtime_fft(&self) -> SimpleReceiver<playback::player::Spectrum> {
             self.0.subscribe_realtime_fft()
         }
         fn subscribe_crash(&self) -> SimpleReceiver<String> {
@@ -9998,7 +9998,7 @@ mod faulty_player {
         fn subscribe_playlist(&self) -> SimpleReceiver<PlaylistStatus> {
             self.0.subscribe_playlist()
         }
-        fn subscribe_realtime_fft(&self) -> SimpleReceiver<Vec<f32>> {
+        fn subscribe_realtime_fft(&self) -> SimpleReceiver<playback::player::Spectrum> {
             self.0.subscribe_realtime_fft()
         }
         fn subscribe_crash(&self) -> SimpleReceiver<String> {

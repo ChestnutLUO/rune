@@ -806,7 +806,7 @@ impl Playable for ScriptedPlayer {
     fn subscribe_playlist(&self) -> SimpleReceiver<PlaylistStatus> {
         MockPlayer.subscribe_playlist()
     }
-    fn subscribe_realtime_fft(&self) -> SimpleReceiver<Vec<f32>> {
+    fn subscribe_realtime_fft(&self) -> SimpleReceiver<playback::player::Spectrum> {
         MockPlayer.subscribe_realtime_fft()
     }
     fn subscribe_crash(&self) -> SimpleReceiver<String> {
@@ -1513,5 +1513,72 @@ async fn a_capture_that_failed_for_one_track_does_not_count_for_the_next() -> Re
         async move { Ok((state? == AppleMusicVisualsState::PlaysElsewhere).then_some(())) }
     })
     .await?;
+    session.stop().await
+}
+
+/// Another app's track takes the place of this player's own only while that one rests, and the
+/// program that reads it is started again when it ends.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_app_is_followed_until_this_player_plays() -> Result<()> {
+    use std::process::Command;
+
+    use playback::system_sound::SystemSoundState;
+    use tokio_util::sync::CancellationToken;
+
+    use crate::system_playback::follow;
+
+    let session = ScriptedSession::start().await?;
+    let node = &session.node;
+    node.update_system_playback(|playback| {
+        playback.available(true);
+        playback.enable(true);
+    })?;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&starts);
+    let cancel = CancellationToken::new();
+    let following = tokio::spawn(follow(Arc::downgrade(node), cancel.clone(), move || {
+        let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
+        let mut command = Command::new("/bin/sh");
+        let line =
+            r#"echo '{"apps":[{"pid":999999999,"name":"Safari","playing":true,"elapsed":65}]}'"#;
+        command.args([
+            "-c",
+            &format!("{line}; {}", if first { "exit 3" } else { "exec cat" }),
+        ]);
+        Some(command)
+    }));
+    wait_until("the program to start again", || async {
+        Ok((starts.load(Ordering::SeqCst) == 2).then_some(()))
+    })
+    .await?;
+    wait_until("what the other app plays", || {
+        let mut sound = None;
+        let read = node.update_system_playback(|playback| sound = playback.sound());
+        async move { read.map(|()| sound.map(|_| ())) }
+    })
+    .await?;
+    assert_eq!(node.system_position()?, None);
+
+    let player = session.player.lock().await;
+    player
+        .events
+        .send(PlaybackEvent::SystemSound(SystemSoundState::Waiting));
+    drop(player);
+    let followed = |wanted: bool| {
+        let position = node.system_position();
+        async move { position.map(|position| (position.is_some() == wanted).then_some(())) }
+    };
+    wait_until("the other app to be followed", || followed(true)).await?;
+    session
+        .player
+        .lock()
+        .await
+        .events
+        .send(PlaybackEvent::SystemSound(SystemSoundState::Yields));
+    wait_until("this player to be followed again", || followed(false)).await?;
+
+    cancel.cancel();
+    following.await?;
     session.stop().await
 }

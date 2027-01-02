@@ -13,8 +13,10 @@
 
 #[cfg(target_os = "macos")]
 mod macos;
+mod system;
 
 use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -27,6 +29,9 @@ use rodio::{ChannelCount, SampleRate};
 use crate::hosted::{CaptureProblem, HostedCaptureState};
 use crate::pcm_tap::{PcmTap, PcmTapWriter};
 use crate::realtime_fft::{FftFeed, FftWriter};
+use crate::system_sound::SoundApp;
+
+pub(crate) use system::SystemCapture;
 
 /// How often the thread looks at the processes while a track is to be captured.
 const POLL: Duration = Duration::from_millis(250);
@@ -53,13 +58,19 @@ pub(crate) struct PlayerProcess {
     pub pid: i32,
 }
 
-/// The system's side of the capture. Only the capture's thread calls it, and the one that waits
-/// for the user's answer.
+/// The system's side of the captures. Only their threads call it, and the one that waits for the
+/// user's answer.
 pub(crate) trait CapturePlatform: Send + Sync {
     /// The platform player's processes that play sound right now.
     fn playing(&self) -> Result<Vec<PlayerProcess>>;
-    /// Copies what `process` plays to `sink` until the returned value is dropped.
-    fn capture(&self, process: PlayerProcess, sink: CaptureSink) -> Result<Box<dyn Any + Send>>;
+    /// The processes of `app` that play sound right now, always in the same order.
+    fn playing_of(&self, app: &SoundApp) -> Result<Vec<PlayerProcess>>;
+    /// Copies what `processes` play together to `sink` until the returned value is dropped.
+    fn capture(
+        &self,
+        processes: &[PlayerProcess],
+        sink: CaptureSink,
+    ) -> Result<Box<dyn Any + Send>>;
     /// Has the system ask the user for the permission to capture, unless they answered before.
     /// Listens to nothing. It may last until they answer, and does not tell what they said.
     fn ask_permission(&self) -> Result<()>;
@@ -220,6 +231,8 @@ pub(crate) struct HostedCapture {
     last_played: Option<Instant>,
     /// What the gate was last told.
     gain: f32,
+    /// Whether the system asks the user for the permission right now, or is about to.
+    asking: Arc<AtomicBool>,
 }
 
 impl HostedCapture {
@@ -240,7 +253,14 @@ impl HostedCapture {
             track: None,
             last_played: None,
             gain: 1.0,
+            asking: Arc::default(),
         }
+    }
+
+    /// Whether the system asks the user for the permission right now, for a capture of another
+    /// kind, which must not make it ask again.
+    pub fn asking(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.asking)
     }
 
     /// Captures the tracks of `host` from now on, or nothing. The capture itself starts with
@@ -257,6 +277,7 @@ impl HostedCapture {
             let worker = Worker {
                 platform: Arc::from(platform),
                 asking: None,
+                asks: Arc::clone(&self.asking),
                 report: Arc::clone(&self.report),
                 gate: Arc::clone(&self.gate),
                 pcm_tap: Arc::clone(&self.pcm_tap),
@@ -299,6 +320,7 @@ impl HostedCapture {
     /// the first track plays.
     pub fn ask_permission(&self) {
         if self.host.is_some() {
+            self.asking.store(true, Ordering::Release);
             self.send(Message::AskPermission);
         }
     }
@@ -484,6 +506,8 @@ struct Worker {
     platform: Arc<dyn CapturePlatform>,
     /// Waits for the user to answer whether this app may capture.
     asking: Option<JoinHandle<()>>,
+    /// What [`HostedCapture::asking`] tells.
+    asks: Arc<AtomicBool>,
     report: Report,
     gate: Arc<Mutex<Gate>>,
     pcm_tap: Arc<PcmTap>,
@@ -586,20 +610,29 @@ impl Worker {
     /// Asks on a thread of its own, so that this one goes on noting which processes play. Without
     /// that, another app's could be taken for the host's once the user answered.
     fn ask_permission(&mut self) {
-        if self.demand == Demand::Off || self.running.is_some() || self.is_asking() {
+        if self.is_asking() {
+            return;
+        }
+        if self.demand == Demand::Off || self.running.is_some() {
+            self.asks.store(false, Ordering::Release);
             return;
         }
         let platform = Arc::clone(&self.platform);
+        let asks = Arc::clone(&self.asks);
         let asking = thread::Builder::new()
             .name("rune-capture-permission".to_owned())
             .spawn(move || {
                 if let Err(error) = platform.ask_permission() {
                     warn!("Failed to ask for the permission to capture: {error:#}");
                 }
+                asks.store(false, Ordering::Release);
             });
         match asking {
             Ok(asking) => self.asking = Some(asking),
-            Err(error) => warn!("Failed to ask for the permission to capture: {error}"),
+            Err(error) => {
+                self.asks.store(false, Ordering::Release);
+                warn!("Failed to ask for the permission to capture: {error}");
+            }
         }
     }
 
@@ -667,7 +700,7 @@ impl Worker {
                 writers: None,
                 scaled: Vec::new(),
             };
-            match self.platform.capture(process, sink) {
+            match self.platform.capture(&[process], sink) {
                 Ok(session) => self.running = Some((process, session)),
                 Err(error) => {
                     let reason = format!("{error:#}");
@@ -730,11 +763,11 @@ pub(crate) mod fake {
     #[derive(Clone, Default)]
     pub struct FakePlatform(pub Arc<Mutex<System>>);
 
-    struct Session(PlayerProcess, Arc<Mutex<System>>);
+    struct Session(Vec<PlayerProcess>, Arc<Mutex<System>>);
 
     impl Drop for Session {
         fn drop(&mut self) {
-            lock(&self.1).ended.push(self.0);
+            lock(&self.1).ended.append(&mut self.0);
         }
     }
 
@@ -745,14 +778,18 @@ pub(crate) mod fake {
             Ok(system.playing.clone())
         }
 
+        fn playing_of(&self, _: &SoundApp) -> Result<Vec<PlayerProcess>> {
+            self.playing()
+        }
+
         fn capture(
             &self,
-            process: PlayerProcess,
+            processes: &[PlayerProcess],
             mut sink: CaptureSink,
         ) -> Result<Box<dyn Any + Send>> {
             let answer = {
                 let mut system = lock(&self.0);
-                system.started.push(process);
+                system.started.extend(processes);
                 system.answer.take()
             };
             if let Some(answer) = answer {
@@ -767,7 +804,7 @@ pub(crate) mod fake {
                 SampleRate::new(48_000).unwrap(),
             );
             system.sink = Some(sink);
-            Ok(Box::new(Session(process, Arc::clone(&self.0))))
+            Ok(Box::new(Session(processes.to_vec(), Arc::clone(&self.0))))
         }
 
         fn ask_permission(&self) -> Result<()> {
@@ -929,6 +966,7 @@ mod tests {
         Worker {
             platform: Arc::new(platform.clone()),
             asking: None,
+            asks: Arc::default(),
             report: Arc::new(|_| {}),
             gate: Arc::default(),
             pcm_tap: PcmTap::new(),

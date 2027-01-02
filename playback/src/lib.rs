@@ -23,6 +23,7 @@ pub mod sfx_player;
 pub mod strategies;
 pub mod stream_audio;
 pub mod stream_utils;
+pub mod system_sound;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod dummy_souvlaki;

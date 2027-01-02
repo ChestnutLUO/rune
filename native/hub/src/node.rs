@@ -68,6 +68,7 @@ use crate::service::{
 };
 use crate::session::PlayerWrap;
 use crate::session::hosted_visuals::HostedVisuals;
+use crate::system_playback::{self, SystemPlayback};
 use crate::visualizer::NodeVisualizer;
 use crate::{Session, session::PlayerSession};
 use crate::{
@@ -346,6 +347,15 @@ pub struct NodeContext {
     hosted_visuals: StdMutex<HostedVisuals>,
     /// What the UI here was last told about them.
     reported_hosted_visuals: StdMutex<Option<AppleMusicVisualsChanged>>,
+    /// Whether the visuals follow what other apps play here, and what that is. Changed only under
+    /// the `current_player` lock, taken first.
+    system_playback: StdMutex<SystemPlayback>,
+    /// What the UI here was last told about it.
+    reported_system_playback: StdMutex<Option<system_playback::Told>>,
+    /// Wakes the session's event loop to bring the visualizer up to date with it.
+    pub(crate) system_playback_changed: Arc<Notify>,
+    /// Wakes what reads the other apps to tell the player again which one it captures.
+    pub(crate) system_sound_changed: Arc<Notify>,
     /// Whether this device's own player has a track at all. The volume control goes back to
     /// Rune's own volume without one.
     local_track_loaded: AtomicBool,
@@ -905,6 +915,10 @@ impl NodeContext {
             local_visualizer_host: StdMutex::new(None),
             hosted_visuals: StdMutex::default(),
             reported_hosted_visuals: StdMutex::new(None),
+            system_playback: StdMutex::default(),
+            reported_system_playback: StdMutex::new(None),
+            system_playback_changed: Arc::default(),
+            system_sound_changed: Arc::default(),
             local_track_loaded: AtomicBool::new(false),
             own_volume_hosts: StdMutex::new(HashSet::new()),
             reported_hosted: AtomicBool::new(false),
@@ -1946,6 +1960,9 @@ impl NodeContext {
         if feed_over {
             self.visualizer().release_feed();
         }
+        let elsewhere = !matches!(*current, CurrentPlayer::Local);
+        self.change_system_playback(|playback| playback.plays_elsewhere(elsewhere))?;
+        self.system_sound_changed.notify_one();
         self.publish_visualizer_inputs(&current)?;
         self.publish_player_host(&current);
         Ok(())
@@ -2040,9 +2057,10 @@ impl NodeContext {
     }
 
     /// What `current` gives the visualizer. This device's own player gives nothing while a
-    /// platform host plays its track, unless the player captures that host's sound.
+    /// platform host plays its track, unless the player captures that host's sound or another
+    /// app's in its place.
     fn visualizer_inputs(&self, current: &CurrentPlayer) -> Result<VisualizerInputs> {
-        if matches!(current, CurrentPlayer::Local) {
+        if matches!(current, CurrentPlayer::Local) && self.system_position()?.is_none() {
             let captured = match self.local_visualizer_host()?.as_deref() {
                 None => true,
                 Some(APPLE_MUSIC_HOST) => self.hosted_visuals()?.feeds_the_visualizer(),
@@ -2100,6 +2118,56 @@ impl NodeContext {
         if reported.as_ref() != Some(&report) {
             self.gui_broadcaster.broadcast(&report);
             *reported = Some(report);
+        }
+        Ok(())
+    }
+
+    fn system_playback(&self) -> Result<StdMutexGuard<'_, SystemPlayback>> {
+        self.system_playback
+            .lock()
+            .map_err(|_| anyhow::anyhow!("System playback lock poisoned"))
+    }
+
+    /// Where the track of another app is that the visualizer follows, in place of this device's
+    /// own player.
+    pub(crate) fn system_position(&self) -> Result<Option<std::time::Duration>> {
+        Ok(self.system_playback()?.followed())
+    }
+
+    /// Changes how the visuals follow what other apps play here, and brings the visualizer and
+    /// the UI up to date with it.
+    pub(crate) fn update_system_playback(
+        &self,
+        change: impl FnOnce(&mut SystemPlayback),
+    ) -> Result<()> {
+        let current = self
+            .current_player
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Current player lock poisoned"))?;
+        self.change_system_playback(change)?;
+        self.publish_visualizer_inputs(&current)
+    }
+
+    /// Changes it and tells the UI, but not the visualizer. Call it under the `current_player`
+    /// lock.
+    fn change_system_playback(&self, change: impl FnOnce(&mut SystemPlayback)) -> Result<()> {
+        let (told, follows_changed) = {
+            let mut playback = self.system_playback()?;
+            let followed = playback.followed().is_some();
+            change(&mut playback);
+            (playback.told(), playback.followed().is_some() != followed)
+        };
+        let mut reported = self
+            .reported_system_playback
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Reported system playback lock poisoned"))?;
+        let changed = reported.as_ref() != Some(&told);
+        if changed {
+            self.gui_broadcaster.broadcast(&told.message());
+            *reported = Some(told);
+        }
+        if changed || follows_changed {
+            self.system_playback_changed.notify_one();
         }
         Ok(())
     }

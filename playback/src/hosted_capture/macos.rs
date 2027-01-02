@@ -5,7 +5,9 @@
 
 use std::any::Any;
 use std::ffi::{CStr, c_void};
+use std::mem::MaybeUninit;
 use std::num::NonZero;
+use std::process;
 use std::ptr::{self, NonNull};
 use std::slice;
 use std::sync::Mutex;
@@ -40,6 +42,7 @@ use objc2_foundation::{
 };
 
 use super::{CapturePlatform, CaptureSink, PlayerProcess, lock};
+use crate::system_sound::SoundApp;
 
 /// The service that plays for an app's `ApplicationMusicPlayer`.
 const PLAYER_SERVICE: &str = "com.apple.MediaPlayer.RemotePlayerService";
@@ -62,11 +65,22 @@ struct ProcessTaps;
 impl CapturePlatform for ProcessTaps {
     // The capture's thread has no run loop that would empty a pool, and lives as long as the player.
     fn playing(&self) -> Result<Vec<PlayerProcess>> {
-        autoreleasepool(|_| playing(|bundle_id| bundle_id == PLAYER_SERVICE))
+        autoreleasepool(|_| playing(|_, bundle_id| bundle_id == Some(PLAYER_SERVICE)))
     }
 
-    fn capture(&self, process: PlayerProcess, sink: CaptureSink) -> Result<Box<dyn Any + Send>> {
-        let tap = autoreleasepool(|_| ProcessTap::start(&[process], Some(sink)))?;
+    fn playing_of(&self, app: &SoundApp) -> Result<Vec<PlayerProcess>> {
+        let mut processes =
+            autoreleasepool(|_| playing(|pid, bundle_id| belongs_to(app, pid, bundle_id, parent)))?;
+        processes.sort_unstable_by_key(|process| (process.pid, process.object));
+        Ok(processes)
+    }
+
+    fn capture(
+        &self,
+        processes: &[PlayerProcess],
+        sink: CaptureSink,
+    ) -> Result<Box<dyn Any + Send>> {
+        let tap = autoreleasepool(|_| ProcessTap::start(processes, Some(sink)))?;
         Ok(Box::new(tap))
     }
 
@@ -118,20 +132,63 @@ unsafe fn read<T>(
     Ok(value)
 }
 
-/// The processes that play sound right now and whose bundle id is `wanted`. One that ends while
-/// this looks is left out.
-fn playing(wanted: impl Fn(&str) -> bool) -> Result<Vec<PlayerProcess>> {
+/// Whether the process `pid` plays for `app`: it is the app itself, one of its children, or a helper
+/// named after it, as `com.google.Chrome.helper` is. This app's own processes never are.
+fn belongs_to(
+    app: &SoundApp,
+    pid: i32,
+    bundle_id: Option<&str>,
+    parent: impl Fn(i32) -> Option<i32>,
+) -> bool {
+    let own = i32::try_from(process::id()).ok();
+    if own == Some(pid) {
+        return false;
+    }
+    if app.pid == pid {
+        return true;
+    }
+    let named = app
+        .bundle_id
+        .as_deref()
+        .zip(bundle_id)
+        .and_then(|(app, bundle_id)| bundle_id.strip_prefix(app))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+    // Launchd is the parent of every app.
+    named || (app.pid > 1 && parent(pid) == Some(app.pid))
+}
+
+/// The parent of a process, unless it ended or the system does not tell.
+fn parent(pid: i32) -> Option<i32> {
+    let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = i32::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: the buffer holds `size` bytes, which the call fills.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    // SAFETY: the call filled the whole value, which is plain numbers.
+    (written == size).then(|| unsafe { info.assume_init() }.pbi_ppid as i32)
+}
+
+/// The processes that play sound right now and that are `wanted`, by their pid and bundle id. One
+/// that ends while this looks is left out.
+fn playing(wanted: impl Fn(i32, Option<&str>) -> bool) -> Result<Vec<PlayerProcess>> {
     let mut found = Vec::new();
     for object in process_objects()? {
         // SAFETY: the value is a `UInt32`.
         let running = unsafe { read(object, kAudioProcessPropertyIsRunningOutput, 0u32) };
-        if !running.is_ok_and(|running| running != 0)
-            || !bundle_id(object).is_some_and(|id| wanted(&id))
-        {
+        if !running.is_ok_and(|running| running != 0) {
             continue;
         }
         // SAFETY: the value is a `pid_t`.
-        if let Ok(pid) = unsafe { read(object, kAudioProcessPropertyPID, 0i32) } {
+        if let Ok(pid) = unsafe { read(object, kAudioProcessPropertyPID, 0i32) }
+            && wanted(pid, bundle_id(object).as_deref())
+        {
             found.push(PlayerProcess { object, pid });
         }
     }
@@ -465,8 +522,44 @@ mod tests {
     }
 
     #[test]
+    fn only_processes_of_the_app_belong_to_it() {
+        let app = SoundApp {
+            pid: 50,
+            bundle_id: Some("com.google.Chrome".to_owned()),
+        };
+        let alone = |_| Some(1);
+        assert!(belongs_to(&app, 50, None, alone));
+        assert!(belongs_to(
+            &app,
+            51,
+            Some("com.google.Chrome.helper"),
+            alone
+        ));
+        assert!(!belongs_to(&app, 51, Some("com.google.ChromeBeta"), alone));
+        assert!(!belongs_to(&app, 51, Some("com.tencent.xinWeChat"), alone));
+        assert!(belongs_to(&app, 51, None, |_| Some(50)));
+        // WebKit's helper is shared, so only the one process counts.
+        let safari = SoundApp {
+            pid: 60,
+            bundle_id: None,
+        };
+        let webkit = Some("com.apple.WebKit.GPU");
+        assert!(belongs_to(&safari, 60, webkit, alone));
+        assert!(!belongs_to(&safari, 61, webkit, alone));
+        let own = i32::try_from(process::id()).unwrap();
+        assert!(!belongs_to(&app, own, None, |_| Some(50)));
+    }
+
+    #[test]
+    fn the_parent_of_a_process_is_known() {
+        let own = i32::try_from(process::id()).unwrap();
+        assert!(parent(own).is_some_and(|parent| parent > 0));
+        assert_eq!(parent(-1), None);
+    }
+
+    #[test]
     fn the_playing_processes_can_be_listed() {
-        assert!(playing(|_| false).unwrap().is_empty());
+        assert!(playing(|_, _| false).unwrap().is_empty());
         ProcessTaps.playing().unwrap();
     }
 
@@ -486,7 +579,7 @@ mod tests {
     fn a_playing_process_is_heard_until_the_tap_is_dropped() {
         let pid: i32 = env::var("RUNE_TAP_PID").unwrap().parse().unwrap();
         let peak: f32 = env::var("RUNE_TAP_PEAK").unwrap().parse().unwrap();
-        let process = playing(|_| true)
+        let process = playing(|_, _| true)
             .unwrap()
             .into_iter()
             .find(|process| process.pid == pid)
@@ -509,7 +602,7 @@ mod tests {
             writers: None,
             scaled: Vec::new(),
         };
-        let session = ProcessTaps.capture(process, sink).unwrap();
+        let session = ProcessTaps.capture(&[process], sink).unwrap();
         let mut heard = Vec::new();
         let end = Instant::now() + Duration::from_secs(3);
         while Instant::now() < end {

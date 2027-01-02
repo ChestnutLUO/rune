@@ -112,6 +112,8 @@ struct FftTap {
     worker_thread: OnceLock<Thread>,
     producer: Mutex<Option<Producer<PcmChunk>>>,
     consumer: Mutex<Option<Consumer<PcmChunk>>>,
+    /// The id of the source that was wrapped last, which that source reads too.
+    wrapped: Mutex<Arc<AtomicU64>>,
 }
 
 impl FftTap {
@@ -124,6 +126,7 @@ impl FftTap {
             worker_thread: OnceLock::new(),
             producer: Mutex::new(None),
             consumer: Mutex::new(None),
+            wrapped: Mutex::default(),
         })
     }
 
@@ -239,11 +242,20 @@ impl FftTap {
         (source_id, self.advance_epoch())
     }
 
+    /// Lets the source that was wrapped last supersede the one before, under a new id.
+    #[cfg(any(test, target_os = "macos"))]
+    fn reclaim(&self) {
+        let wrapped = Arc::clone(&self.wrapped.lock().unwrap_or_else(PoisonError::into_inner));
+        wrapped.store(self.begin_source().0, Ordering::Release);
+    }
+
     fn wrap<S: Source>(self: &Arc<Self>, source: S) -> FftTapSource<S> {
         let (source_id, epoch) = self.begin_source();
         let channels = source.channels().get().max(1);
         let sample_rate = source.sample_rate().get();
         let remaining_in_span = source.current_span_len();
+        let source_id = Arc::new(AtomicU64::new(source_id));
+        *self.wrapped.lock().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&source_id);
         FftTapSource {
             staged_channels: channels,
             staged_sample_rate: sample_rate,
@@ -339,8 +351,9 @@ pub struct FftTapSource<S: Source> {
     position: u16,
     /// Staging has started at a frame boundary for the current epoch and format.
     active: bool,
-    /// Monotonic identifier of this wrapped source; older sources stop pushing once superseded.
-    source_id: u64,
+    /// Identifier of this wrapped source; older sources stop pushing once superseded, unless
+    /// [`RealTimeFFT::reclaim`] gives this one a new one.
+    source_id: Arc<AtomicU64>,
 }
 
 impl<S: Source> FftTapSource<S> {
@@ -380,7 +393,7 @@ impl<S: Source> FftTapSource<S> {
             self.staged_channels,
             self.staged_sample_rate,
             self.staged_epoch,
-            self.source_id,
+            self.source_id.load(Ordering::Acquire),
         );
         self.staged_epoch = current_epoch;
         self.len = 0;
@@ -473,7 +486,7 @@ impl<S: Source> Source for FftTapSource<S> {
             self.channels = self.inner.channels().get().max(1);
             self.sample_rate = self.inner.sample_rate().get();
             self.remaining_in_span = self.inner.current_span_len();
-            if self.source_id == self.tap.current_source_id() {
+            if self.source_id.load(Ordering::Acquire) == self.tap.current_source_id() {
                 self.tap.advance_epoch();
             }
         }
@@ -754,6 +767,13 @@ impl RealTimeFFT {
     /// the previous track, and resets the analyzer window and peak reference at the track boundary.
     pub fn wrap_source<S: Source>(&self, source: S) -> FftTapSource<S> {
         self.tap.wrap(source)
+    }
+
+    /// Gives the analyzer back to the source that was wrapped last, after one from [`Self::feed`]
+    /// played while the wrapped one was paused.
+    #[cfg(any(test, target_os = "macos"))]
+    pub fn reclaim(&self) {
+        self.tap.reclaim();
     }
 
     /// The way in for samples that do not come through the player, such as audio captured from

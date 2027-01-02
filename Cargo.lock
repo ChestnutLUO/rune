@@ -5783,6 +5783,7 @@ dependencies = [
  "fsio_media_source",
  "futures",
  "jni 0.21.1",
+ "libc",
  "log",
  "ndk",
  "ndk-context",

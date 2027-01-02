@@ -69,3 +69,66 @@ pub struct AppleMusicVisualsChanged {
 }
 
 crate::implement_rinf_rust_signal_trait!(AppleMusicVisualsChanged);
+
+/// Whether the visuals also follow what other apps play on this device, while Rune plays nothing.
+/// About this device only, as [`SetAppleMusicVisuals`] is.
+#[derive(Clone, Serialize, Deserialize, DartSignal)]
+pub struct SetSystemPlaybackVisuals {
+    pub enabled: bool,
+}
+
+/// How the visuals follow what other apps play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
+pub enum SystemPlaybackState {
+    /// The setting is off, or this device cannot do it.
+    Off,
+    /// No other app plays, or its sound has not arrived yet.
+    Waiting,
+    Following,
+    /// Nothing but silence came. The user may have denied the permission, which the system does
+    /// not tell.
+    NoSound,
+    /// The system refused. The log says why.
+    Failed,
+}
+
+/// What another app plays. It is for the UI of this device only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, SignalPiece)]
+pub struct SystemNowPlaying {
+    /// The name of the app, as the user knows it. Empty where the system does not tell, as with
+    /// the texts below.
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    /// In seconds. A broadcast has none.
+    pub duration: Option<f64>,
+    /// Where the track is as this is sent, in seconds.
+    pub position: f64,
+    /// How fast it moves on from there.
+    pub rate: f64,
+    /// Whether it plays. What paused stays for a moment.
+    pub playing: bool,
+    /// The cover that [`SystemPlaybackArtwork`] brought before, if there is one.
+    pub artwork: Option<String>,
+}
+
+/// What became of [`SetSystemPlaybackVisuals`], and what other apps play. Sent when it changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, RustSignal)]
+pub struct SystemPlaybackVisualsChanged {
+    /// Whether this device can do it.
+    pub available: bool,
+    pub state: SystemPlaybackState,
+    /// What the visuals follow in place of Rune's own track.
+    pub now_playing: Option<SystemNowPlaying>,
+}
+
+crate::implement_rinf_rust_signal_trait!(SystemPlaybackVisualsChanged);
+
+/// The cover of what another app plays, as a JPEG.
+#[derive(Clone, Serialize, Deserialize, RustSignal)]
+pub struct SystemPlaybackArtwork {
+    pub id: String,
+    pub data: Vec<u8>,
+}
+
+crate::implement_rinf_rust_signal_trait!(SystemPlaybackArtwork);

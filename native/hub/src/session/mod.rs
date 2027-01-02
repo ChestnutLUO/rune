@@ -43,7 +43,7 @@ use playback::{
     player::{
         HandoffBlockId, InterruptedItem, Playable, PlaybackOrigin as PlayerPlaybackOrigin,
         PlaybackSource, PlaybackState, PlayedThrough, Player, PlayerCommandError, PlayerStatus,
-        PlayingItem, PlaylistStatus, QueueEntry, TakeBackBlockResult, TrackEndedEvent,
+        PlayingItem, PlaylistStatus, QueueEntry, Spectrum, TakeBackBlockResult, TrackEndedEvent,
         UnavailableReason,
     },
     stream_audio::{StreamAudios, WeakStreamAudio},
@@ -74,6 +74,7 @@ use crate::{
     request_owner::{Implementation, dispatched_item_metadata},
     server::PairedAudioResolver,
     service::ServiceBinding,
+    system_playback,
     utils::{
         Broadcaster, library_item_metadata, library_items_metadata,
         playback_implementation_for_item,
@@ -114,7 +115,7 @@ struct FftSubscriptionRequest {
 }
 
 struct FftForwarder {
-    slot: Arc<StdMutex<Option<Vec<f32>>>>,
+    slot: Arc<StdMutex<Option<Spectrum>>>,
     notify: Arc<Notify>,
     cancel: CancellationToken,
     task: Option<JoinHandle<()>>,
@@ -127,8 +128,13 @@ impl Drop for FftForwarder {
 }
 
 impl FftForwarder {
-    fn spawn(broadcaster: Arc<dyn Broadcaster>, parent_cancel: &CancellationToken) -> Self {
-        let slot = Arc::new(StdMutex::new(None::<Vec<f32>>));
+    /// `own` gets the spectrum of other apps, which is for the UI of this device only.
+    fn spawn(
+        broadcaster: Arc<dyn Broadcaster>,
+        own: Arc<dyn Broadcaster>,
+        parent_cancel: &CancellationToken,
+    ) -> Self {
+        let slot = Arc::new(StdMutex::new(None::<Spectrum>));
         let notify = Arc::new(Notify::new());
         let cancel = parent_cancel.child_token();
         let task_slot = Arc::clone(&slot);
@@ -140,10 +146,11 @@ impl FftForwarder {
                     loop {
                         task_notify.notified().await;
                         let value = task_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-                        if let Some(value) = value
-                            && !value.is_empty()
+                        if let Some(Spectrum { values, of_system }) = value
+                            && !values.is_empty()
                         {
-                            broadcaster.broadcast(&RealtimeFFT { value });
+                            let broadcaster = if of_system { &own } else { &broadcaster };
+                            broadcaster.broadcast(&RealtimeFFT { value: values });
                         }
                     }
                 })
@@ -1165,6 +1172,11 @@ impl PlayerSession {
         }) {
             log::warn!("Could not note whether hosted tracks can be captured: {error:#}");
         }
+        let available = can_capture && system_playback::can_read();
+        if let Err(error) = node.update_system_playback(|playback| playback.available(available)) {
+            log::warn!("Could not note whether other apps can be followed: {error:#}");
+        }
+        node.system_sound_changed.notify_one();
         self.player
             .lock()
             .await
@@ -1244,6 +1256,8 @@ impl PlayerSession {
         let cancel = self.cancel.clone();
         let session_id = self.state.lock().await.session_id.to_string();
         let rename_items = self.rename_items.clone();
+        let system_playback_changed = Arc::clone(&node.system_playback_changed);
+        let own_broadcaster = Arc::clone(&node.gui_broadcaster);
         let rename_queue = self.rename_queue.clone();
         let item_capabilities_changed = self.item_capabilities_changed.clone();
         let (persist_status_tx, mut persist_status_rx) = mpsc::channel(32);
@@ -1282,7 +1296,7 @@ impl PlayerSession {
         let recording_policy = Arc::clone(&self.recording_policy);
         let fft_broadcaster = broadcaster.clone();
         let event_task = tokio::spawn(async move {
-            let mut fft_rx: Option<playback::SimpleReceiver<Vec<f32>>> = None;
+            let mut fft_rx: Option<playback::SimpleReceiver<Spectrum>> = None;
             let mut fft_forwarder: Option<FftForwarder> = None;
             let mut item_state = ItemEventState {
                 late_covers: Some(late_cover_tx),
@@ -1303,6 +1317,9 @@ impl PlayerSession {
             // again on it.
             let mut last_status: Option<PlayerStatus> = None;
             let mut late_name = false;
+            // Whether what another app plays changed, which the visualizer follows while this
+            // player is silent.
+            let mut late_system = false;
             // The queue the loop handled last, and whether it waits to go out again, named anew.
             let mut last_playlist: Option<PlaylistStatus> = None;
             let mut late_queue = false;
@@ -1324,6 +1341,7 @@ impl PlayerSession {
                                 fft_rx = Some(player.lock().await.subscribe_realtime_fft());
                                 fft_forwarder = Some(FftForwarder::spawn(
                                     fft_broadcaster.clone(),
+                                    Arc::clone(&own_broadcaster),
                                     &cancel,
                                 ));
                             }
@@ -1355,6 +1373,11 @@ impl PlayerSession {
                             playback::player::PlaybackEvent::HostedCapture(state) => {
                                 if let Err(error) = node.update_hosted_visuals(|visuals| visuals.captured(&state)) {
                                     log::warn!("Could not follow the capture of hosted tracks: {error:#}");
+                                }
+                            }
+                            playback::player::PlaybackEvent::SystemSound(state) => {
+                                if let Err(error) = node.update_system_playback(|playback| playback.captured(state)) {
+                                    log::warn!("Could not follow the capture of another app: {error:#}");
                                 }
                             }
                             playback::player::PlaybackEvent::Status(value) => {
@@ -1441,6 +1464,18 @@ impl PlayerSession {
                             handle_status_event(&node, status, &mut item_state, &status_controls, Some((&now_playing_tx, &now_playing_notify)), &broadcaster, &session_id).await;
                         }
                     }
+                    // The visualizer follows another app from now on, or another place of its
+                    // track, or this player's own track again, as it was reported last.
+                    _ = ready(()), if late_system => {
+                        late_system = false;
+                        let Some(node) = weak.upgrade() else { return };
+                        match last_status.clone() {
+                            Some(status) => handle_status_event(&node, status, &mut item_state, &status_controls, Some((&now_playing_tx, &now_playing_notify)), &broadcaster, &session_id).await,
+                            None => {
+                                follow_another_app(&node);
+                            }
+                        }
+                    }
                     // The queue goes out again the same way, as handled last, once no report waits.
                     _ = ready(()), if late_queue => {
                         late_queue = false;
@@ -1457,7 +1492,7 @@ impl PlayerSession {
                     }, if fft_rx.is_some() => {
                         match res {
                             Ok(value) => {
-                                if !value.is_empty()
+                                if !value.values.is_empty()
                                     && let Some(forwarder) = fft_forwarder.as_ref()
                                 {
                                     *forwarder.slot.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1487,6 +1522,7 @@ impl PlayerSession {
                     // waits: the queue names its tracks as it is read, and reading it again would
                     // ask the service about every queued track.
                     _ = rename_items.notified() => late_name = true,
+                    _ = system_playback_changed.notified() => late_system = true,
                     // A library signed in, and the tracks of it in the queue were read together
                     // first. The queue goes out again too, its rows of the library named from what
                     // the library's binding holds now, without a request each.
@@ -2540,6 +2576,28 @@ fn note_local_track(node: &Arc<NodeContext>, status: &PlayerStatus) {
     }
 }
 
+/// Has the visualizer follow the app that plays in place of this device's own player, if one
+/// does. Its chart is not known: the visuals follow its sound alone.
+fn follow_another_app(node: &NodeContext) -> bool {
+    let position = match node.system_position() {
+        Ok(position) => position,
+        Err(error) => {
+            log::warn!("Could not follow another app: {error:#}");
+            None
+        }
+    };
+    let Some(position) = position else {
+        return false;
+    };
+    if node
+        .visualizer()
+        .set_playback_with_prior(None, position, true, None, None, String::new())
+    {
+        node.node_visualizer().set_song_info(None);
+    }
+    true
+}
+
 /// Turns a player status into the GUI report. `now_playing` is `None` when only
 /// re-showing the current state (e.g. after renderer control ends).
 async fn handle_status_event(
@@ -2683,14 +2741,17 @@ async fn handle_status_event(
     // whether or not an item is loaded.
     // The prior this report resolved for the file, which the controller feed below reuses.
     let mut file_resolved: Option<prior_cache::ResolvedPrior> = None;
+    // Another app's sound is followed in place of a track that does not play here.
+    let follows_another_app = !playing && follow_another_app(node);
     match &stream {
         Some((id, _)) => {
-            let taken = node.visualizer().set_stream_playback(
-                id.clone(),
-                item_state.stream_audio.clone(),
-                value.position,
-                playing,
-            );
+            let taken = !follows_another_app
+                && node.visualizer().set_stream_playback(
+                    id.clone(),
+                    item_state.stream_audio.clone(),
+                    value.position,
+                    playing,
+                );
             item_state.feed_prior_key = None;
             // A stream has no Semantic Tone row here; what a local song left must not stay. A
             // remote source owns the visualizer: the song it names is not cleared by this one.
@@ -2721,17 +2782,18 @@ async fn handle_status_event(
                 tone: resolved.tone.clone(),
                 prior: crate::visualizer::LabPriorState::of(resolved.prior.as_ref()),
             });
-            let taken = node.visualizer().set_playback_with_prior(
-                file_path,
-                value.position,
-                playing,
-                item_state
-                    .library
-                    .as_ref()
-                    .and_then(|library| library.fsio.clone()),
-                resolved.prior.clone(),
-                resolved.prior_key.clone(),
-            );
+            let taken = !follows_another_app
+                && node.visualizer().set_playback_with_prior(
+                    file_path,
+                    value.position,
+                    playing,
+                    item_state
+                        .library
+                        .as_ref()
+                        .and_then(|library| library.fsio.clone()),
+                    resolved.prior.clone(),
+                    resolved.prior_key.clone(),
+                );
             file_resolved = Some(resolved);
             // A remote source owns the visualizer: the song it names is not this one.
             if taken {
@@ -4461,9 +4523,48 @@ mod lazy_fft_tests {
         }
     }
 
+    fn own(values: Vec<f32>) -> Spectrum {
+        Spectrum {
+            values,
+            of_system: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_spectrum_of_another_app_stays_on_this_device() -> Result<()> {
+        let broadcaster = || {
+            Arc::new(CapturingBroadcaster {
+                frames: StdMutex::new(Vec::new()),
+                notified: Arc::new(Notify::new()),
+            })
+        };
+        let (everyone, here) = (broadcaster(), broadcaster());
+        let forwarder = FftForwarder::spawn(
+            Arc::clone(&everyone) as _,
+            Arc::clone(&here) as _,
+            &CancellationToken::new(),
+        );
+        for (of_system, told) in [(true, &here), (false, &everyone)] {
+            *forwarder.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Spectrum {
+                values: vec![0.5],
+                of_system,
+            });
+            forwarder.notify.notify_one();
+            timeout(Duration::from_secs(2), told.notified.notified()).await?;
+        }
+        for told in [&here, &everyone] {
+            assert_eq!(
+                told.frames.lock().unwrap_or_else(|e| e.into_inner()).len(),
+                1
+            );
+        }
+        forwarder.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn fft_subscription_is_lazy_idempotent_and_lossless() -> Result<()> {
-        let (fft_tx, _): (simple_channel::SimpleSender<Vec<f32>>, _) = SimpleChannel::channel(16);
+        let (fft_tx, _): (simple_channel::SimpleSender<Spectrum>, _) = SimpleChannel::channel(16);
         let subscribe_calls = Arc::new(AtomicUsize::new(0));
         let (req_tx, mut req_rx) = mpsc::channel::<FftSubscriptionRequest>(16);
         let cancel = CancellationToken::new();
@@ -4478,7 +4579,7 @@ mod lazy_fft_tests {
         let task_cancel = cancel.clone();
         let task_broadcaster: Arc<dyn Broadcaster> = broadcaster.clone();
         let loop_task = tokio::spawn(async move {
-            let mut fft_rx: Option<SimpleReceiver<Vec<f32>>> = None;
+            let mut fft_rx: Option<SimpleReceiver<Spectrum>> = None;
             let mut fft_forwarder: Option<FftForwarder> = None;
             loop {
                 tokio::select! {
@@ -4496,6 +4597,7 @@ mod lazy_fft_tests {
                                 task_calls.fetch_add(1, Ordering::SeqCst);
                                 fft_rx = Some(task_tx.subscribe());
                                 fft_forwarder = Some(FftForwarder::spawn(
+                                    Arc::clone(&task_broadcaster),
                                     Arc::clone(&task_broadcaster),
                                     &task_cancel,
                                 ));
@@ -4515,7 +4617,7 @@ mod lazy_fft_tests {
                         }
                     }, if fft_rx.is_some() => {
                         if let Ok(value) = res
-                            && !value.is_empty()
+                            && !value.values.is_empty()
                             && let Some(forwarder) = fft_forwarder.as_ref()
                         {
                             *forwarder.slot.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -4548,7 +4650,7 @@ mod lazy_fft_tests {
         assert!(!fft_tx.has_receivers());
 
         // Sending while unsubscribed does not deliver any frame.
-        fft_tx.send(vec![0.1, 0.2]);
+        fft_tx.send(own(vec![0.1, 0.2]));
         tokio::task::yield_now().await;
         assert!(
             broadcaster
@@ -4565,7 +4667,7 @@ mod lazy_fft_tests {
         assert!(fft_tx.has_receivers());
 
         let expected_a = vec![0.25_f32, 0.5, 0.75, 1.0];
-        fft_tx.send(expected_a.clone());
+        fft_tx.send(own(expected_a.clone()));
         timeout(Duration::from_secs(2), notified.notified()).await?;
         assert_eq!(
             broadcaster
@@ -4580,7 +4682,7 @@ mod lazy_fft_tests {
         send_toggle(false).await?;
         send_toggle(false).await?;
         assert!(!fft_tx.has_receivers());
-        fft_tx.send(vec![9.0, 9.0]);
+        fft_tx.send(own(vec![9.0, 9.0]));
         tokio::task::yield_now().await;
         assert_eq!(
             broadcaster
@@ -4597,7 +4699,7 @@ mod lazy_fft_tests {
         assert!(fft_tx.has_receivers());
 
         let expected_b = vec![0.0_f32, 0.33, 0.66];
-        fft_tx.send(expected_b.clone());
+        fft_tx.send(own(expected_b.clone()));
         timeout(Duration::from_secs(2), notified.notified()).await?;
         assert_eq!(
             broadcaster

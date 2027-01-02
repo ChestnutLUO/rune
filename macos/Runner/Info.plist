@@ -29,7 +29,7 @@
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Rune uses your Apple Music access to play songs from your Apple Music library and the Apple Music catalog.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Rune listens to the Apple Music track it is playing so that visuals can follow the music. No audio is saved.</string>
+	<string>Rune listens to the music it plays, or to another app that is playing, so that visuals can follow the sound. This includes that app's calls and notification sounds. No audio is saved or sent.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
