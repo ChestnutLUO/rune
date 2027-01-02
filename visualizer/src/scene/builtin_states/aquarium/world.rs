@@ -1084,6 +1084,8 @@ pub struct Aquarium {
     pub wall: f64,
     pub cam_x: f64,
     pub cam_v: f64,
+    /// Where the light that leads through the lyrics is in the picture, and how bright.
+    pub lyric_light: Option<(f64, f64, f64)>,
 
     // Biomes & world streaming
     pub biomes: Vec<BiomeDef>,
@@ -1216,6 +1218,7 @@ impl Aquarium {
             wall: 0.0,
             cam_x: 0.0,
             cam_v: 12.0,
+            lyric_light: None,
             biomes: build_biomes(),
             segs: Vec::new(),
             prev_b: -1,

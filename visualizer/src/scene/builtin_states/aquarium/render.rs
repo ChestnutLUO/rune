@@ -614,6 +614,9 @@ impl Aquarium {
         self.draw_ceiling();
         self.draw_particles();
         self.draw_fg();
+        if let Some((x, y, bright)) = self.lyric_light {
+            self.light(x, y, 22.0, GradId::Lamp, 0.3 * bright);
+        }
         self.splat_lights();
         self.compose_surface()
     }

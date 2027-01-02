@@ -20,10 +20,12 @@ List<LyricContentLine> _lines(String text, {int start = 0, int end = 5000}) => [
 ];
 
 void main() {
-  test('City Craft draws lyrics that have times', () {
-    expect(sceneDrawsLyrics(kCityCraftScenePath, _lines('1')), isTrue);
-    expect(sceneDrawsLyrics(kCityCraftScenePath, _lines('1', end: 0)), isFalse);
-    expect(sceneDrawsLyrics(kCityCraftScenePath, const []), isFalse);
+  test('City Craft and Aquarium draw lyrics that have times', () {
+    for (final path in [kCityCraftScenePath, kAquariumScenePath]) {
+      expect(sceneDrawsLyrics(path, _lines('1')), isTrue);
+      expect(sceneDrawsLyrics(path, _lines('1', end: 0)), isFalse);
+      expect(sceneDrawsLyrics(path, const []), isFalse);
+    }
     expect(sceneDrawsLyrics('builtin:Armillary', _lines('1')), isFalse);
     expect(sceneDrawsLyrics(null, _lines('1')), isFalse);
   });

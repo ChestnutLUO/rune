@@ -202,7 +202,7 @@ class _LyricsBackdropState extends State<LyricsBackdrop> {
         _showing &&
         !_failing &&
         (lyrics == null
-            ? _scene == kCityCraftScenePath
+            ? kLyricsScenePaths.contains(_scene)
             : !identical(lyrics, _failedLyrics) &&
                   sceneDrawsLyrics(_scene, lyrics));
     _drawsLyrics = drawsLyrics;

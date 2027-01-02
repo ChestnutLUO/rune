@@ -17,7 +17,7 @@ use super::world::{A_RAIL, CAT_NONE, CellData, K_ROAD, K_WATER, LayoutCache};
 
 /// Height of the font. A row of letters is as deep on the ground as a cell, and twelve font pixels
 /// are as long as one.
-const EM: i32 = 12;
+pub(in crate::scene::builtin_states) const EM: i32 = 12;
 /// Fewest and most cells in the longest row.
 const ROW_CELLS: (i32, i32) = (3, 8);
 /// Cells in a row that would be cut by the edge of the picture if it was longer.
@@ -56,8 +56,8 @@ const TOWED_EVERY: f32 = 20.0;
 /// Most lines drawn at a time.
 const MAX_TILES: usize = 4;
 /// Texels per font pixel, and font pixels around the letters, of a line's tile.
-const FINE: usize = 3;
-const MARGIN: i32 = 7;
+pub const FINE: usize = 3;
+pub const MARGIN: i32 = 7;
 /// Letters should be this far from the edge of the picture, if there is room.
 const EDGE: f32 = 8.0;
 /// Parts shorter than this are too short to read.
@@ -83,8 +83,8 @@ const DUSK: f32 = 0.88;
 const ENTRY: usize = 12;
 
 #[derive(Clone, Copy)]
-struct Glyph {
-    advance: i32,
+pub(in crate::scene::builtin_states) struct Glyph {
+    pub(in crate::scene::builtin_states) advance: i32,
     width: i32,
     height: i32,
     left: i32,
@@ -128,7 +128,7 @@ fn glyph_in(font: &'static [u8], c: char) -> Option<Glyph> {
 
 impl Glyph {
     /// `(x, height over the lowest row)` of every set pixel.
-    fn pixels(self) -> impl Iterator<Item = (i32, i32)> {
+    pub(in crate::scene::builtin_states) fn pixels(self) -> impl Iterator<Item = (i32, i32)> {
         let stride = (self.width as usize).div_ceil(8);
         (0..self.height).flat_map(move |row| {
             (0..self.width).filter_map(move |x| {
@@ -143,16 +143,16 @@ impl Glyph {
 // ---- Setting the lines ----
 
 /// One character of a row, set in font pixels.
-struct Letter {
-    x: i32,
-    glyph: Glyph,
+pub(in crate::scene::builtin_states) struct Letter {
+    pub(in crate::scene::builtin_states) x: i32,
+    pub(in crate::scene::builtin_states) glyph: Glyph,
     /// When it is sung.
-    sung: f32,
+    pub(in crate::scene::builtin_states) sung: f32,
 }
 
-struct Row {
-    letters: Vec<Letter>,
-    width: i32,
+pub(in crate::scene::builtin_states) struct Row {
+    pub(in crate::scene::builtin_states) letters: Vec<Letter>,
+    pub(in crate::scene::builtin_states) width: i32,
     /// What it is set from, with the blanks around it.
     text: Vec<Timed>,
 }
@@ -190,7 +190,7 @@ impl Line {
 
 /// A character of the font, when it is sung, and for the first of a word with a time of its own, how
 /// long nothing was sung before it.
-type Timed = (char, Glyph, f32, Option<f32>);
+pub(in crate::scene::builtin_states) type Timed = (char, Glyph, f32, Option<f32>);
 
 /// Words that belong to the one after them.
 const LEANING: &[&str] = &[
@@ -272,7 +272,7 @@ fn cuts_word(text: &[Timed], at: usize) -> bool {
     ends || break_cost(text, at) >= 90
 }
 
-fn width(text: &[Timed]) -> i32 {
+pub(in crate::scene::builtin_states) fn width(text: &[Timed]) -> i32 {
     text.iter().map(|(_, g, ..)| g.advance).sum()
 }
 
@@ -287,7 +287,7 @@ fn leaves_time(text: &[Timed], at: usize, end: f32) -> bool {
     ends.is_some_and(|(first, next)| next - first >= PART && end - next >= PART)
 }
 
-fn trim(mut text: &[Timed]) -> &[Timed] {
+pub(in crate::scene::builtin_states) fn trim(mut text: &[Timed]) -> &[Timed] {
     while let [(' ', ..), rest @ ..] = text {
         text = rest;
     }
@@ -346,7 +346,10 @@ impl Fit {
 
 /// Break `text` into rows no longer than `longest`, where it reads best and as even as that
 /// allows. With each row comes how bad the break before it is.
-fn break_rows(text: &[Timed], longest: i32) -> Vec<(Row, i32)> {
+pub(in crate::scene::builtin_states) fn break_rows(
+    text: &[Timed],
+    longest: i32,
+) -> Vec<(Row, i32)> {
     /// A row more costs as much as this unevenness.
     const ROW: i32 = 70;
     let text = trim(text);
@@ -518,13 +521,15 @@ fn set_row(text: &[Timed]) -> Row {
 }
 
 /// Whether words that all begin together leave `line` without times of their own.
-fn is_whole(line: &LyricLine) -> bool {
+pub(in crate::scene::builtin_states) fn is_whole(line: &LyricLine) -> bool {
     line.words.windows(2).all(|w| w[0].start == w[1].start)
 }
 
 /// The words of `line` that have a letter among those that are shown. Signs that the font lacks are
 /// not, as in `timed`.
-fn shown_words(line: &LyricLine) -> impl Iterator<Item = &LyricWord> {
+pub(in crate::scene::builtin_states) fn shown_words(
+    line: &LyricLine,
+) -> impl Iterator<Item = &LyricWord> {
     let is_drawn =
         |c: char| !c.is_whitespace() && !c.is_control() && glyph(c).is_some_and(|g| g.advance > 0);
     let mut left = LINE_LETTERS;
@@ -540,7 +545,9 @@ fn shown_words(line: &LyricLine) -> impl Iterator<Item = &LyricWord> {
 
 /// Seconds a font pixel takes at most in the lines that have no times of their words: a line
 /// before a break is over long before the next one begins, which the others tell.
-fn pace_of<'a>(lines: impl Iterator<Item = (&'a LyricLine, f32)>) -> f32 {
+pub(in crate::scene::builtin_states) fn pace_of<'a>(
+    lines: impl Iterator<Item = (&'a LyricLine, f32)>,
+) -> f32 {
     /// Fewer lines say nothing about the others.
     const ENOUGH: usize = 5;
     /// Some lines are sung slower than most.
@@ -563,7 +570,11 @@ fn pace_of<'a>(lines: impl Iterator<Item = (&'a LyricLine, f32)>) -> f32 {
 /// lacks too many of its letters to read the line; other signs, such as emoji, can be left out.
 ///
 /// `pace` is how many seconds a font pixel takes at most, where only the line has a time.
-fn timed(line: &LyricLine, end: f32, pace: f32) -> Option<Vec<Timed>> {
+pub(in crate::scene::builtin_states) fn timed(
+    line: &LyricLine,
+    end: f32,
+    pace: f32,
+) -> Option<Vec<Timed>> {
     let mut out: Vec<Timed> = Vec::new();
     let (mut had, mut lacked, mut left) = (0, 0, LINE_LETTERS);
     let whole = is_whole(line);
@@ -838,7 +849,8 @@ fn is_torn(parts: &[Line]) -> bool {
         || rows.windows(2).any(|r| cut(r[0], r[1]))
 }
 
-fn set_lines(song: &SongLyrics, fit: Fit) -> Vec<Line> {
+/// The lines of `song` that are sung, in order; none if the lyrics have no times.
+pub(in crate::scene::builtin_states) fn sung_lines(song: &SongLyrics) -> Vec<&LyricLine> {
     let known = |l: &&LyricLine| {
         let words = l.words.iter().take(LINE_LETTERS);
         let words = words.flat_map(|w| [w.start, w.end]);
@@ -855,6 +867,11 @@ fn set_lines(song: &SongLyrics, fit: Fit) -> Vec<Line> {
     // Of lines that begin together (a line and its translation) only the first is shown.
     sung.sort_by(|a, b| a.start.total_cmp(&b.start));
     sung.dedup_by(|b, a| b.start - a.start < 0.05 && !plain(a).is_empty());
+    sung
+}
+
+fn set_lines(song: &SongLyrics, fit: Fit) -> Vec<Line> {
+    let sung = sung_lines(song);
     let mut times: HashMap<String, u32> = HashMap::new();
     for line in &sung {
         *times.entry(plain(line)).or_default() += 1;
@@ -1193,14 +1210,14 @@ pub struct Below<'a> {
 
 /// A line in font space, which the post pass lays into the picture: premultiplied RGBA8, the
 /// lowest row first.
-pub struct Tile {
+pub(in crate::scene::builtin_states) struct Tile {
     /// Where font pixel (0, 0) is in the art, in art pixels.
-    at: [f32; 2],
+    pub at: [f32; 2],
     /// Font pixels per art pixel: `gx = m[0] * x + m[1] * y`, `gh = m[2] * x + m[3] * y`.
-    into: [f32; 4],
-    width: usize,
-    height: usize,
-    rgba: Vec<u8>,
+    pub into: [f32; 4],
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
 }
 
 /// How lit a font pixel is.
@@ -1870,8 +1887,14 @@ fn between(from: &[[f32; 3]], w: i32, h: i32, x: f32, y: f32) -> [f32; 3] {
 }
 
 /// Put `tiles` under the art in the same texture, so that they are always of the same frame, and
-/// tell the post pass about them in `state` (see `pixel_surface_post.frag`).
-pub fn attach(art: CpuSurface, tiles: &[Tile], state: &mut Vec<f32>) -> CpuSurface {
+/// tell the post pass about them in `state` (see `pixel_surface_post.frag`). They have `fine` texels
+/// per font pixel, and `margin` font pixels around what they show.
+pub(in crate::scene::builtin_states) fn attach(
+    art: CpuSurface,
+    tiles: &[Tile],
+    (fine, margin): (usize, i32),
+    state: &mut Vec<f32>,
+) -> CpuSurface {
     if tiles.is_empty() {
         return art;
     }
@@ -1880,7 +1903,7 @@ pub fn attach(art: CpuSurface, tiles: &[Tile], state: &mut Vec<f32>) -> CpuSurfa
         .map(|t| t.width)
         .fold(art.width as usize, usize::max);
     let height = art.height as usize + tiles.iter().map(|t| t.height).sum::<usize>();
-    let sizes = [width as f32, height as f32, FINE as f32, MARGIN as f32];
+    let sizes = [width as f32, height as f32, fine as f32, margin as f32];
     state.push(tiles.len() as f32);
     state.extend(sizes);
     let art_height = art.height as usize;
@@ -3368,9 +3391,10 @@ mod tests {
             rgba: vec![9; 8 * 4 * 4],
         };
         let mut state = vec![0.0f32; 7];
-        let surface = attach(surface, &[], &mut state);
+        let surface = attach(surface, &[], (FINE, MARGIN), &mut state);
         assert_eq!((surface.width, surface.height, state.len()), (8, 4, 7));
-        let surface = attach(surface, &[tile(4, 2, 50), tile(10, 3, 70)], &mut state);
+        let tiles = [tile(4, 2, 50), tile(10, 3, 70)];
+        let surface = attach(surface, &tiles, (FINE, MARGIN), &mut state);
         let (w, h) = (surface.width as usize, surface.height as usize);
         assert!(w >= 10 && h >= 4 + 2 + 3);
         assert_eq!(surface.rgba.len(), w * h * 4);

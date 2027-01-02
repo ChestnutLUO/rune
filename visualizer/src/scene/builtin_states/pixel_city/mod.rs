@@ -33,7 +33,7 @@ mod filters;
 mod glow;
 mod ground;
 mod light;
-mod lyrics;
+pub(super) mod lyrics;
 mod palette;
 use super::parallel;
 mod picture;
@@ -57,7 +57,7 @@ use crate::scene::rv::{DeviceTier, UpdateContext};
 #[cfg(not(test))]
 use self::world::pcg;
 
-use self::lyrics::{Below, CityLyrics, View, attach};
+use self::lyrics::{Below, CityLyrics, FINE, MARGIN, View, attach};
 use self::palette::{PALETTE_LEN, PaletteTables, TimeOfDay, time_of_day_from_clock};
 use self::picture::{FOCUS, FOCUS_LYRICS, Finish, Placement};
 use self::raster::{DetailBudget, IsoCanvas, RenderParams, render_city};
@@ -586,7 +586,8 @@ impl PixelCityState {
                     built: &built,
                     night: tod.night,
                 };
-                attach(surface, &lyrics.tiles(lyric_t, &below), &mut state)
+                let tiles = lyrics.tiles(lyric_t, &below);
+                attach(surface, &tiles, (FINE, MARGIN), &mut state)
             }
             None => surface,
         });

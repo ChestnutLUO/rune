@@ -8,8 +8,11 @@ import '../../bindings/bindings.dart' hide listEquals;
 import '../../providers/visualizer_scenes.dart';
 import 'pixel_font_characters.dart';
 
-/// The path of the scene that draws the lyrics.
 const kCityCraftScenePath = 'builtin:City Craft';
+const kAquariumScenePath = 'builtin:Aquarium';
+
+/// The paths of the scenes that draw the lyrics.
+const kLyricsScenePaths = {kCityCraftScenePath, kAquariumScenePath};
 
 /// The most that the visualizer takes: `SONG_LINES` and `LINE_LETTERS` in
 /// `visualizer/src/lyrics.rs`.
@@ -41,7 +44,7 @@ final List<int> _fontEdges = () {
   return edges;
 }();
 
-/// Whether the font of City Craft has the character [rune].
+/// Whether the font of the scenes has the character [rune].
 @visibleForTesting
 bool pixelFontHas(int rune) {
   var from = 0, to = _fontEdges.length;
@@ -98,7 +101,7 @@ bool _haveTranslations(List<LyricContentLine> lyrics) {
 /// Whether the scene at [path] can draw all of [lyrics]: it needs their times,
 /// one line at a time, and letters that it has.
 bool sceneDrawsLyrics(String? path, List<LyricContentLine> lyrics) =>
-    path == kCityCraftScenePath &&
+    kLyricsScenePaths.contains(path) &&
     lyrics.length <= _songLines &&
     lyrics.any((line) => line.startTime > 0 || line.endTime > 0) &&
     lyrics.every(_canBeDrawn) &&

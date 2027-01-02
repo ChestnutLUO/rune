@@ -9,18 +9,21 @@ pub mod compose;
 pub mod core;
 pub mod creatures;
 pub mod life;
+mod lyrics;
 pub mod props;
 pub mod render;
 pub mod world;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 #[cfg(not(test))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::pixel_city::lyrics::attach;
 use super::{BUILD_LEAN, build_at};
 use crate::chart::{ChartEvent, ChartEventKind};
 use crate::scene::rv::{DeviceTier, UpdateContext};
 
+use self::lyrics::{AquariumLyrics, FINE};
 use self::world::{Aquarium, AudioLevels, EV_ACCENT, EV_HAT, EV_KICK, EV_SNARE, TodWeights};
 
 // `scene.toml` input indices
@@ -186,6 +189,7 @@ pub struct AquariumState {
     snare_cd: f32,
     hat_cd: f32,
     accent_cd: f32,
+    lyrics: Option<AquariumLyrics>,
 }
 
 impl Default for AquariumState {
@@ -209,6 +213,7 @@ impl Default for AquariumState {
             snare_cd: 0.0,
             hat_cd: 0.0,
             accent_cd: 0.0,
+            lyrics: None,
         }
     }
 }
@@ -451,13 +456,27 @@ impl AquariumState {
             mid: f64::from(mid),
             high: f64::from(high),
         };
+
+        // The part of the art that is seen: the rest is there for the scroll.
+        let seen = (
+            ctx.frame.resolution.0 / px_scale,
+            ctx.frame.resolution.1 / px_scale,
+        );
+        match ctx.lyrics {
+            Some(song) if self.lyrics.as_ref().is_some_and(|l| l.is_of(song, seen)) => {}
+            song => self.lyrics = song.map(|s| AquariumLyrics::new(Arc::clone(s), seen)),
+        }
+        // Unlike the water, the lyrics stand still without a song's clock.
+        let lyric_t = f64::from(ctx.frame.song + lead);
+        self.aquarium.lyric_light = self.lyrics.as_ref().and_then(|l| l.lamp(lyric_t));
+
         let surf = self.aquarium.step_frame(f64::from(dt), tod_w);
 
-        ctx.surface = Some(surf);
         let frac_x = (self.aquarium.cam_x - self.aquarium.cam_x.floor()) as f32;
         let frac_y = 0.0f32;
 
-        vec![
+        // With lyrics, `attach` adds more.
+        let mut state = vec![
             art_w as f32,
             art_h as f32,
             frac_x,
@@ -465,13 +484,21 @@ impl AquariumState {
             px_scale,
             ctx.frame.resolution.0,
             ctx.frame.resolution.1,
-        ]
+        ];
+        let tile = self.lyrics.as_ref().and_then(|lyrics| {
+            // The post pass moves the art by whole screen pixels; the lyrics stay where they are.
+            let scrolled = (frac_x * px_scale).floor() / px_scale;
+            lyrics.tile(lyric_t, scrolled, art_h as f32)
+        });
+        ctx.surface = Some(attach(surf, tile.as_slice(), (FINE, 0), &mut state));
+        state
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lyrics::{LyricLine, LyricStyle, LyricWord, SongLyrics};
     use crate::scene::inputs::MusicValues;
     use crate::scene::rv::{FrameInfo, LookInfo, ShotInfo, v2, v4};
 
@@ -515,6 +542,137 @@ mod tests {
             surface: None,
             cover_bytes: None,
             lyrics: None,
+        }
+    }
+
+    /// A song for the clip and the tests, each letter with its time.
+    fn sung() -> Arc<SongLyrics> {
+        let lines = [
+            (1.5, 0.42, "月光落在安静的海面"),
+            (6.0, 0.36, "有一颗光慢慢游过来"),
+            (9.9, 0.34, "绕着你的名字转一圈"),
+            (13.6, 0.5, "然后飞向下一行"),
+            (18.0, 0.3, "散开的字都变成了浮游的星"),
+            (22.6, 0.55, "等你再唱一遍"),
+        ];
+        let lines = lines.iter().map(|&(start, each, text): &(f32, f32, &str)| {
+            let words: Vec<LyricWord> = (text.chars().enumerate())
+                .map(|(n, c)| LyricWord {
+                    start: start + each * n as f32,
+                    end: start + each * (n + 1) as f32,
+                    text: c.into(),
+                })
+                .collect();
+            let end = start + each * words.len() as f32;
+            LyricLine { start, end, words }
+        });
+        Arc::new(SongLyrics {
+            style: LyricStyle::default(),
+            lines: lines.collect(),
+        })
+    }
+
+    #[test]
+    fn lyrics_come_with_the_art_and_leave_it_as_it_was_without_them() {
+        let song = sung();
+        let untimed = SongLyrics {
+            lines: vec![LyricLine::default(); 3],
+            ..SongLyrics::clone(&song)
+        };
+        let untimed = Arc::new(untimed);
+        let draw = |lyrics: Option<&Arc<SongLyrics>>, at: f32| {
+            let (music, mut post) = (MusicValues::default(), vec![0.0f32; 18]);
+            let inputs = [0.5, 0.3, 0.2, 0.1, 0.0, 12.0];
+            let params = [0.0, 1.0, 12.0, 6.5, 18.5, 1.0];
+            let (size, tier) = ((1920.0, 1080.0), DeviceTier::T3);
+            let mut ctx = make_ctx(&music, &inputs, &params, &mut post, 0, true, size, tier);
+            ctx.frame.song = at;
+            ctx.lyrics = lyrics;
+            let state = AquariumState::default().update(&mut ctx);
+            (state, ctx.surface.expect("a surface"))
+        };
+        let (plain, art) = draw(None, 3.0);
+        assert_eq!((plain.len(), art.height), (7, 271));
+        for lyrics in [Some(&untimed), None] {
+            let (state, surface) = draw(lyrics, 3.0);
+            assert_eq!(state, plain);
+            assert!(surface.rgba == art.rgba);
+        }
+        // Before the first line can be read nothing of it is there; then it is one tile.
+        let (state, surface) = draw(Some(&song), 3.0);
+        assert_eq!(state[..7], plain[..]);
+        assert_eq!(state.len(), 7 + 5 + 12);
+        assert_eq!(state[7], 1.0);
+        assert_eq!(
+            (state[8], state[9]),
+            (surface.width as f32, surface.height as f32)
+        );
+        assert_eq!(state[9], 271.0 + state[15]);
+        assert_eq!(
+            surface.rgba.len(),
+            (surface.width * surface.height * 4) as usize
+        );
+    }
+
+    /// Raw RGB frames of 1920x1080 as the post pass shows them, written to the file `CLIP`:
+    /// `CLIP_FRAMES` of them from `CLIP_FROM` on, `CLIP_STEP` seconds apart.
+    #[test]
+    #[ignore = "draws a clip of the lyrics to look at"]
+    fn draw_a_clip_of_the_lyrics() {
+        use std::io::Write;
+
+        let var = |name: &str, or: f32| {
+            std::env::var(name).map_or(or, |value| value.parse().expect("a number"))
+        };
+        let (from, step) = (var("CLIP_FROM", 0.0), var("CLIP_STEP", 1.0 / 30.0));
+        let params = [
+            var("CLIP_BIOME", 0.0),
+            1.0,
+            var("CLIP_HOUR", 12.0),
+            6.5,
+            18.5,
+            1.0,
+        ];
+        let file = std::fs::File::create(std::env::var("CLIP").expect("CLIP")).expect("the file");
+        let mut file = std::io::BufWriter::new(file);
+        let (song, music) = (sung(), MusicValues::default());
+        let mut post = vec![0.0f32; 18];
+        let mut st = AquariumState::default();
+        let (w, h) = (1920usize, 1080usize);
+        for n in 0..var("CLIP_FRAMES", 300.0) as u32 {
+            let at = from + step * n as f32;
+            let beat = (1.0 - (at * 1.6).fract()).powi(4);
+            let inputs = [0.55, 0.7 * beat, 0.25, 0.2, 0.0, 12.0];
+            let size = (w as f32, h as f32);
+            let (tier, first) = (DeviceTier::T3, n == 0);
+            let mut ctx = make_ctx(&music, &inputs, &params, &mut post, n, first, size, tier);
+            ctx.frame.dt = step.min(0.1);
+            ctx.frame.song = at.max(0.001);
+            ctx.lyrics = Some(&song);
+            let state = st.update(&mut ctx);
+            let sheet = ctx.surface.expect("a surface");
+            let texel = |x: usize, y: usize| -> [f32; 4] {
+                let at = (y * sheet.width as usize + x) * 4;
+                [0, 1, 2, 3].map(|c| f32::from(sheet.rgba[at + c]))
+            };
+            let (scale, off) = (state[4], (state[2] * state[4]).floor());
+            let mut rgb = Vec::with_capacity(w * h * 3);
+            for y in (0..h).rev() {
+                for x in 0..w {
+                    let (ax, ay) = ((x as f32 + off + 0.5) / scale, (y as f32 + 0.5) / scale);
+                    let mut c = texel(ax as usize, ay as usize);
+                    if state.len() > 7 {
+                        let tx = ((ax - state[12]) * state[10]).floor();
+                        let ty = ((ay - state[13]) * state[10]).floor();
+                        if tx >= 0.0 && ty >= 0.0 && tx < state[14] && ty < state[15] {
+                            let over = texel(tx as usize, (state[20] + ty) as usize);
+                            c = [0, 1, 2, 3].map(|n| c[n] * (1.0 - over[3] / 255.0) + over[n]);
+                        }
+                    }
+                    rgb.extend([c[0] as u8, c[1] as u8, c[2] as u8]);
+                }
+            }
+            file.write_all(&rgb).expect("a frame");
         }
     }
 
