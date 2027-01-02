@@ -23,6 +23,7 @@ use super::creatures::{
     CreatureSpriteSet, FishSpriteSet, JellySpriteSet, PuffedSpritePair, SpeciesSpec,
     all_named_species, gen_species,
 };
+use super::finds::Find;
 
 /// Fast deterministic 64-bit FNV-1a hash for compact integer cache keys.
 #[inline]
@@ -1086,6 +1087,12 @@ pub struct Aquarium {
     pub cam_v: f64,
     /// Where the light that leads through the lyrics is in the picture, and how bright.
     pub lyric_light: Option<(f64, f64, f64)>,
+    /// The lyrics that lie in the world, the time of the song, and where their letters were drawn.
+    pub finds: Vec<Arc<Find>>,
+    pub find_t: f64,
+    pub find_px: Vec<(i32, i32)>,
+    /// The ground under dunes, by column: colour and light.
+    pub sand: HashMap<i32, Vec<(u32, u8)>>,
 
     // Biomes & world streaming
     pub biomes: Vec<BiomeDef>,
@@ -1219,6 +1226,10 @@ impl Aquarium {
             cam_x: 0.0,
             cam_v: 12.0,
             lyric_light: None,
+            finds: Vec::new(),
+            find_t: 0.0,
+            find_px: Vec::new(),
+            sand: HashMap::new(),
             biomes: build_biomes(),
             segs: Vec::new(),
             prev_b: -1,

@@ -2,6 +2,8 @@ use super::*;
 use crate::lyrics::{LyricStyle, LyricWord};
 
 const WIDE: (f32, f32) = (480.0, 270.0);
+/// How fast the camera goes, in art pixels a second.
+const CAM: f64 = 14.0;
 /// From a wide screen to the smallest picture and a phone held upright.
 const SIZES: [(f32, f32); 5] = [
     WIDE,
@@ -131,8 +133,12 @@ fn a_line_is_whole_while_it_is_sung_and_scatters_right_after() {
             assert!(line.gathers.0 < line.gathers.1, "{name}");
             assert!(line.gathers.1 <= line.start, "{name}");
             assert!(line.start < line.end, "{name}");
-            assert_eq!(line.scatters.0, line.end, "{name}");
-            assert!(line.scatters.1 > line.end, "{name}");
+            assert!(line.scatters.1 > line.scatters.0, "{name}");
+            if line.way == Way::Motes {
+                assert_eq!(line.scatters.0, line.end, "{name}");
+            } else {
+                assert!(line.scatters.0 >= line.start + SHORTEST - 1e-3, "{name}");
+            }
         }
     });
 }
@@ -140,7 +146,7 @@ fn a_line_is_whole_while_it_is_sung_and_scatters_right_after() {
 /// The speed of the light just before and just after `t`, in art pixels a second.
 fn speeds(runs: &[Run], t: f64) -> Option<[(f64, f64); 2]> {
     const STEP: f64 = 1e-6;
-    let at = [-STEP, 0.0, STEP].map(|d| spot(runs, t + d));
+    let at = [-STEP, 0.0, STEP].map(|d| spot(runs, t + d, CAM * (t + d)));
     let [Some(a), Some(b), Some(c)] = at else {
         return None;
     };
@@ -176,7 +182,7 @@ fn the_light_comes_and_goes_only_while_it_cannot_be_seen() {
     each_song(|lyrics, name| {
         let mut before: Option<Spot> = None;
         for t in times(lyrics, 0.001) {
-            let now = spot(&lyrics.runs, t);
+            let now = spot(&lyrics.runs, t, 0.0);
             let bright = |s: Option<Spot>| s.map_or(0.0, |s| s.bright);
             if t > 0.0 {
                 let change = (bright(now) - bright(before)).abs();
@@ -207,7 +213,7 @@ fn the_light_is_beside_the_letter_that_is_sung() {
                     // The light may still be on its way, or have left, for part of the first and
                     // the last letter.
                     let t = (from + to) / 2.0;
-                    let light = spot(&lyrics.runs, t).expect("a light");
+                    let light = spot(&lyrics.runs, t, 0.0).expect("a light");
                     assert!(light.bright > 0.99, "{name} at {t}");
                     let left = line.left[r] + f64::from(l.x) * scale;
                     let right = left + f64::from(l.glyph.advance) * scale;
@@ -235,7 +241,7 @@ fn the_light_goes_in_front_of_the_letters_and_behind_them() {
             let steps = ((line.end - line.start) / 0.02) as usize;
             let near = (0..steps).filter_map(|n| {
                 let t = line.start + 0.02 * n as f64;
-                spot(&lyrics.runs, t).map(|s| s.near)
+                spot(&lyrics.runs, t, 0.0).map(|s| s.near)
             });
             let (low, high) = near.fold((1.0f64, -1.0f64), |(l, h), n| (l.min(n), h.max(n)));
             assert!(low < -0.95 && high > 0.95, "{name}: only {low} to {high}");
@@ -252,7 +258,14 @@ fn the_light_flies_back_between_the_two_lines() {
         // It leaves as the last letter is over and is there before the first is sung.
         assert_eq!(flight.from, lyrics.lines[n].end);
         assert!(flight.to <= lyrics.lines[n + 1].start);
-        let at = |u: f64| spot(&lyrics.runs, flight.from + (flight.to - flight.from) * u).unwrap();
+        let at = |u: f64| {
+            spot(
+                &lyrics.runs,
+                flight.from + (flight.to - flight.from) * u,
+                0.0,
+            )
+            .unwrap()
+        };
         let (a, b) = (&lyrics.lines[n], &lyrics.lines[n + 1]);
         let (upper, lower) = if a.place == 0 { (a, b) } else { (b, a) };
         let between = upper.top + 24.0..lower.top;
@@ -268,7 +281,7 @@ fn the_light_flies_back_between_the_two_lines() {
 
 /// How bright the picture of `lyrics` is in the box of line `n`, and how much is covered.
 fn seen(lyrics: &AquariumLyrics, n: usize, t: f64) -> (f64, f64) {
-    let Some(tile) = lyrics.tile(t, 0.0, WIDE.1) else {
+    let Some(tile) = lyrics.tile(t, 0.0, (0.0, WIDE.1), &[]) else {
         return (0.0, 0.0);
     };
     let line = &lyrics.lines[n];
@@ -309,7 +322,7 @@ fn a_line_waits_dimly_lights_up_and_is_gone() {
 #[test]
 fn the_lyrics_stand_still_while_the_art_scrolls() {
     let lyrics = AquariumLyrics::new(Arc::clone(&songs()[0]), WIDE);
-    let [a, b] = [0.0, 0.75].map(|by| lyrics.tile(5.0, by, 271.0).unwrap());
+    let [a, b] = [0.0, 0.75].map(|by| lyrics.tile(5.0, 0.0, (by, 271.0), &[]).unwrap());
     assert_eq!(a.at[0] + 0.75, b.at[0]);
     assert_eq!(a.at[1], b.at[1]);
     assert!(a.rgba == b.rgba);
@@ -333,8 +346,8 @@ fn lyrics_that_make_no_sense_do_no_harm() {
             let lyrics = AquariumLyrics::new(song(lines.clone()), seen);
             for n in 0..80 {
                 let t = 0.1 * f64::from(n);
-                let _ = lyrics.tile(t, 0.0, seen.1);
-                if let Some(s) = spot(&lyrics.runs, t) {
+                let _ = lyrics.tile(t, 0.0, (0.0, seen.1), &[]);
+                if let Some(s) = spot(&lyrics.runs, t, 0.0) {
                     assert!(s.x.is_finite() && s.y.is_finite(), "{lines:?} at {t}");
                 }
             }

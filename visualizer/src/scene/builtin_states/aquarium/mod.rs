@@ -8,6 +8,7 @@ pub mod buildings;
 pub mod compose;
 pub mod core;
 pub mod creatures;
+mod finds;
 pub mod life;
 mod lyrics;
 pub mod props;
@@ -468,7 +469,14 @@ impl AquariumState {
         }
         // Unlike the water, the lyrics stand still without a song's clock.
         let lyric_t = f64::from(ctx.frame.song + lead);
-        self.aquarium.lyric_light = self.lyrics.as_ref().and_then(|l| l.lamp(lyric_t));
+        if let Some(lyrics) = &mut self.lyrics {
+            lyrics.look_ahead(lyric_t, f64::from(dt), &mut self.aquarium);
+        }
+        let cam = self.aquarium.cam_x;
+        let lyrics = self.lyrics.as_ref();
+        self.aquarium.lyric_light = lyrics.and_then(|l| l.lamp(lyric_t, cam));
+        self.aquarium.finds = lyrics.map(|l| l.finds(lyric_t)).unwrap_or_default();
+        self.aquarium.find_t = lyric_t;
 
         let surf = self.aquarium.step_frame(f64::from(dt), tod_w);
 
@@ -488,7 +496,8 @@ impl AquariumState {
         let tile = self.lyrics.as_ref().and_then(|lyrics| {
             // The post pass moves the art by whole screen pixels; the lyrics stay where they are.
             let scrolled = (frac_x * px_scale).floor() / px_scale;
-            lyrics.tile(lyric_t, scrolled, art_h as f32)
+            let (cam, solid) = (self.aquarium.cam_x, &self.aquarium.find_px);
+            lyrics.tile(lyric_t, cam, (scrolled, art_h as f32), solid)
         });
         ctx.surface = Some(attach(surf, tile.as_slice(), (FINE, 0), &mut state));
         state
@@ -572,6 +581,27 @@ mod tests {
         })
     }
 
+    /// Lyrics from a file, as `draw_a_clip_of_the_lyrics` takes them.
+    fn lyrics_in(text: &str) -> Arc<SongLyrics> {
+        let word = |word: &str| {
+            let mut parts = word.splitn(3, ' ');
+            let mut next = || parts.next().expect("a part");
+            let mut time = || next().parse().expect("a time");
+            let (start, end) = (time(), time());
+            let text = next().to_owned();
+            LyricWord { start, end, text }
+        };
+        let line = |line: &str| {
+            let words: Vec<LyricWord> = line.split('\t').map(word).collect();
+            let (start, end) = (words[0].start, words[words.len() - 1].end);
+            LyricLine { start, end, words }
+        };
+        Arc::new(SongLyrics {
+            style: LyricStyle::default(),
+            lines: text.lines().map(line).collect(),
+        })
+    }
+
     #[test]
     fn lyrics_come_with_the_art_and_leave_it_as_it_was_without_them() {
         let song = sung();
@@ -615,7 +645,10 @@ mod tests {
     }
 
     /// Raw RGB frames of 1920x1080 as the post pass shows them, written to the file `CLIP`:
-    /// `CLIP_FRAMES` of them from `CLIP_FROM` on, `CLIP_STEP` seconds apart.
+    /// `CLIP_FRAMES` of them from `CLIP_FROM` on, `CLIP_STEP` seconds apart, after `CLIP_WARM`
+    /// seconds that are not drawn. `CLIP_LYRICS` can name a file of lyrics, a line each, with
+    /// `start end text` for each of its words, between tabs; `CLIP_LEVELS` one of the music, with
+    /// `energy low mid high` for each 60th of a second.
     #[test]
     #[ignore = "draws a clip of the lyrics to look at"]
     fn draw_a_clip_of_the_lyrics() {
@@ -635,14 +668,29 @@ mod tests {
         ];
         let file = std::fs::File::create(std::env::var("CLIP").expect("CLIP")).expect("the file");
         let mut file = std::io::BufWriter::new(file);
-        let (song, music) = (sung(), MusicValues::default());
+        let read = |name: &str| {
+            std::env::var(name).map(|path| std::fs::read_to_string(path).expect("a file"))
+        };
+        let song = read("CLIP_LYRICS").map_or_else(|_| sung(), |text| lyrics_in(&text));
+        let levels: Vec<Vec<f32>> = read("CLIP_LEVELS").map_or_else(
+            |_| Vec::new(),
+            |text| {
+                let line = |l: &str| l.split(' ').map(|v| v.parse().expect("a level")).collect();
+                text.lines().map(line).collect()
+            },
+        );
+        let music = MusicValues::default();
+        let warm = (var("CLIP_WARM", 0.0) / step) as u32;
         let mut post = vec![0.0f32; 18];
         let mut st = AquariumState::default();
         let (w, h) = (1920usize, 1080usize);
-        for n in 0..var("CLIP_FRAMES", 300.0) as u32 {
-            let at = from + step * n as f32;
+        for n in 0..warm + var("CLIP_FRAMES", 300.0) as u32 {
+            let at = from + step * (n as f32 - warm as f32);
             let beat = (1.0 - (at * 1.6).fract()).powi(4);
-            let inputs = [0.55, 0.7 * beat, 0.25, 0.2, 0.0, 12.0];
+            let level = levels.get((at.max(0.0) * 60.0) as usize);
+            let [energy, low, mid, high] =
+                level.map_or([0.55, 0.7 * beat, 0.25, 0.2], |l| [l[0], l[1], l[2], l[3]]);
+            let inputs = [energy, low, mid, high, 0.0, 12.0];
             let size = (w as f32, h as f32);
             let (tier, first) = (DeviceTier::T3, n == 0);
             let mut ctx = make_ctx(&music, &inputs, &params, &mut post, n, first, size, tier);
@@ -651,6 +699,9 @@ mod tests {
             ctx.lyrics = Some(&song);
             let state = st.update(&mut ctx);
             let sheet = ctx.surface.expect("a surface");
+            if n < warm {
+                continue;
+            }
             let texel = |x: usize, y: usize| -> [f32; 4] {
                 let at = (y * sheet.width as usize + x) * 4;
                 [0, 1, 2, 3].map(|c| f32::from(sheet.rgba[at + c]))

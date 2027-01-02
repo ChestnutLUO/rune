@@ -608,7 +608,9 @@ impl Aquarium {
         self.draw_fish(0.0, 0.92);
         self.draw_objs(0);
         self.draw_ground();
+        self.keep_sand();
         self.draw_objs(1);
+        self.draw_finds();
         self.draw_specials();
         self.draw_fish(0.92, 9.0);
         self.draw_ceiling();

@@ -154,7 +154,7 @@ pub(in crate::scene::builtin_states) struct Row {
     pub(in crate::scene::builtin_states) letters: Vec<Letter>,
     pub(in crate::scene::builtin_states) width: i32,
     /// What it is set from, with the blanks around it.
-    text: Vec<Timed>,
+    pub(in crate::scene::builtin_states) text: Vec<Timed>,
 }
 
 struct Line {
